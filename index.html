@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PulseGPA</title>
+  <meta name="claude:search" content="PulseGPA is an academic recovery and CGPA simulator for Nigerian university students. Track daily attendance, video lesson progress, theory tests and objective exams across 100 to 500 level courses, and ask an AI tutor about the topic you just learned. Dark, mobile-first dashboard with a study timer, notebook and grade coach." />
+  <meta name="theme-color" content="#0a0a0f" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="PulseGPA" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <!-- Top Header -->
+  <header class="app-header">
+    <div>
+      <h1 class="brand">Pulse<span>GPA</span></h1>
+      <p class="subtitle">B.Tech. Cybersecurity • 5.0 Scale</p>
+    </div>
+    <div class="header-actions">
+      <button id="btnCoach" class="icon-btn" title="GPA Coach" onclick="openGpaCoach()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></button>
+      <button id="btnSettings" class="icon-btn" title="Settings" onclick="openSettings()"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="mainContent">
+    <!-- TAB: DASHBOARD -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <div class="glass hero-card">
+        <div class="hero-top">
+          <div>
+            <span class="label">CURRENT CGPA</span>
+            <div class="cgpa-value" id="dashCgpa">0.00</div>
+            <div class="degree-class" id="dashClass">No graded courses yet</div>
+          </div>
+          <div class="hero-stats">
+            <div class="stat-pill"><span id="dashUnits">0</span><small>Units</small></div>
+            <div class="stat-pill"><span id="dashStreak">0d</span><small>Streak</small></div>
+            <div class="stat-pill"><span id="dashHours">0h</span><small>Studied</small></div>
+          </div>
+        </div>
+        <div class="progress-wrap">
+          <div class="progress-labels">
+            <span>Target: 3.50 (2:1)</span>
+            <span id="dashTargetPct">0%</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="dashProgressFill"></div></div>
+        </div>
+      </div>
+
+      <!-- Live Now Studying Banner -->
+      <div class="glass now-card" id="nowBanner">
+        <div class="now-header">
+          <span class="badge badge-crimson" id="nowBadge">NOW STUDYING</span>
+          <span class="muted" id="nowTimeRange">—</span>
+        </div>
+        <h3 id="nowCourseTitle">No class scheduled right now</h3>
+        <p class="muted" id="nowTopicText">Add slots in Timetable or tap a course to start studying.</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start Timer</span></button>
+          <button class="btn btn-ghost" onclick="openAiFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>AI Note</span></button>
+        </div>
+      </div>
+
+      <!-- Quick Actions -->
+      <div class="quick-grid">
+        <button class="glass quick-tile" onclick="switchTab('courses')">
+          <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+          <strong><span id="dashCourseCount">0</span> Courses</strong>
+          <small>100L – 500L</small>
+        </button>
+        <button class="glass quick-tile" onclick="switchTab('timetable')">
+          <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+          <strong>Timetable</strong>
+          <small>Week <span id="dashWeek">1</span></small>
+        </button>
+        <button class="glass quick-tile" onclick="switchTab('ai')">
+          <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg></span>
+          <strong>AI Note Studio</strong>
+          <small>Claude Notes</small>
+        </button>
+        <button class="glass quick-tile" onclick="switchTab('notebook')">
+          <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></span>
+          <strong>My Notebook</strong>
+          <small><span id="dashNoteCount">0</span> Saved</small>
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB: COURSES -->
+    <section id="tab-courses" class="tab-panel">
+      <div class="search-row">
+        <input id="courseSearch" type="text" placeholder="Search course code or title..." oninput="renderCourses()" />
+      </div>
+      <div class="chip-row" id="levelFilters">
+        <button class="chip active" onclick="setLevelFilter('ALL', this)">All</button>
+        <button class="chip" onclick="setLevelFilter('100', this)">100L</button>
+        <button class="chip" onclick="setLevelFilter('200', this)">200L</button>
+        <button class="chip" onclick="setLevelFilter('300', this)">300L</button>
+        <button class="chip" onclick="setLevelFilter('400', this)">400L</button>
+        <button class="chip" onclick="setLevelFilter('500', this)">500L</button>
+        <button class="chip" onclick="setLevelFilter('CO', this)">Carryovers</button>
+      </div>
+      <div id="courseList" class="card-list"></div>
+    </section>
+
+    <!-- TAB: TIMETABLE -->
+    <section id="tab-timetable" class="tab-panel">
+      <div class="glass section-head">
+        <div>
+          <span class="label">ACADEMIC WEEK</span>
+          <select id="activeWeekSelect" onchange="changeActiveWeek(this.value)"></select>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="openSlotModal()">+ Add Slot</button>
+      </div>
+      <div class="chip-row" id="dayChips"></div>
+      <div id="timetableList" class="card-list"></div>
+    </section>
+
+    <!-- TAB: AI NOTE STUDIO -->
+    <section id="tab-ai" class="tab-panel">
+      <div class="glass form-card">
+        <h2 class="section-title">AI Note Studio</h2>
+        <p class="muted small">Generate clear, exam-ready study notes with AI and save them directly to your Notebook.</p>
+        <label class="field-label">Course</label>
+        <select id="aiCourseSelect"></select>
+
+        <label class="field-label">Topic Heading</label>
+        <input id="aiTopicInput" type="text" placeholder="e.g., Symmetric vs Asymmetric Encryption" />
+
+        <label class="field-label">Note Style</label>
+        <select id="aiStyleSelect">
+          <option value="standard">Standard Exam Note (Clear & Structured)</option>
+          <option value="simple">Explain Like I'm 5 (Simple & Practical)</option>
+          <option value="summary">Quick Revision Bullet Points</option>
+          <option value="qa">Practice Theory Q&A + Model Answers</option>
+        </select>
+
+        <button class="btn btn-primary full" id="btnGenerateNote" onclick="generateAiNote()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>Generate Study Note</span></button>
+      </div>
+
+      <div class="glass form-card" id="aiOutputCard" style="display:none;">
+        <div class="row-between">
+          <span class="badge badge-green">GENERATED NOTE</span>
+          <div class="btn-row">
+            <button class="btn btn-ghost btn-sm" onclick="copyAiDraft()">Copy</button>
+            <button class="btn btn-primary btn-sm" onclick="saveAiNoteToNotebook()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>Save to Notebook</span></button>
+          </div>
+        </div>
+        <textarea id="aiOutputText" rows="12" placeholder="Your generated note will appear here..."></textarea>
+      </div>
+    </section>
+
+    <!-- TAB: NOTEBOOK -->
+    <section id="tab-notebook" class="tab-panel">
+      <div class="row-between" style="margin-bottom:10px;">
+        <input id="noteSearch" type="text" placeholder="Search saved notes..." oninput="renderNotebook()" style="flex:1; margin-right:8px;" />
+        <button class="btn btn-primary btn-sm" onclick="openManualNoteModal()">+ Note</button>
+      </div>
+      <div id="notebookList" class="card-list"></div>
+    </section>
+
+    <!-- TAB: TIMER -->
+    <section id="tab-timer" class="tab-panel">
+      <div class="glass timer-card">
+        <span class="label">CONTINUOUS FOCUS TIMER</span>
+        <div class="timer-display" id="timerDisplay">00:00:00</div>
+        <select id="timerCourseSelect"></select>
+        <input id="timerTopicInput" type="text" placeholder="Topic you are studying (optional)" />
+        <div class="btn-row center">
+          <button class="btn btn-primary" id="btnTimerToggle" onclick="toggleTimer()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start</span></button>
+          <button class="btn btn-ghost" onclick="stopAndLogTimer()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span>Stop & Log</span></button>
+        </div>
+        <p class="muted small" style="margin-top:12px;">Timer persists in localStorage even if you switch tabs or reload.</p>
+      </div>
+    </section>
+    <!-- TAB: AI CLASSROOM -->
+    <section id="tab-classroom" class="tab-panel">
+      <div class="glass form-card">
+        <span class="label">AI CLASSROOM</span>
+        <h2 class="section-title">Ask about what you just learned</h2>
+        <label class="field-label">Course</label>
+        <select id="clsCourse" onchange="clsCourseChanged()"></select>
+        <label class="field-label">Topic</label>
+        <select id="clsTopicSelect" onchange="clsTopicChanged()"></select>
+        <input id="clsTopicInput" type="text" placeholder="Or type the topic yourself" oninput="clsTopicChanged()" />
+      </div>
+      <div class="glass form-card cls-chat">
+        <div id="clsLog" class="cls-log"></div>
+        <div class="cls-compose">
+          <textarea id="clsInput" rows="2" placeholder="Ask a question about this topic…"></textarea>
+          <button class="btn btn-primary" id="btnClsSend" onclick="clsSend()">Ask</button>
+        </div>
+        <button class="btn btn-ghost btn-sm" style="align-self:flex-start;" onclick="clsClear()">Clear this course's chat</button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Floating Mini Timer Bar -->
+  <div id="miniTimerBar" class="mini-timer" style="display:none;" onclick="switchTab('timer')">
+    <span class="pulse-dot"></span>
+    <span id="miniTimerCourse">Studying...</span>
+    <strong id="miniTimerClock">00:00:00</strong>
+  </div>
+
+  <!-- Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Main">
+    <span class="nav-indicator" aria-hidden="true"></span>
+    <button class="nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg><span>Home</span></button>
+    <button class="nav-btn" data-tab="courses" onclick="switchTab('courses')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Courses</span></button>
+    <button class="nav-btn" data-tab="timetable" onclick="switchTab('timetable')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span>Schedule</span></button>
+    <button class="nav-btn" data-tab="ai" onclick="switchTab('ai')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>AI Notes</span></button>
+    <button class="nav-btn" data-tab="classroom" onclick="switchTab('classroom')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5"/></svg><span>Classroom</span></button>
+    <button class="nav-btn" data-tab="notebook" onclick="switchTab('notebook')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg><span>Notes</span></button>
+    <button class="nav-btn" data-tab="timer" onclick="switchTab('timer')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3L2 6"/><path d="M22 6l-3-3"/><path d="M10 2h4"/></svg><span>Timer</span></button>
+  </nav>
+
+  <!-- Course Detail Modal -->
+  <div id="courseModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <span class="badge badge-crimson" id="cmCode">CODE</span>
+          <h3 id="cmTitle">Course Title</h3>
+          <small class="muted" id="cmMeta">Level • Semester • Units</small>
+        </div>
+        <button class="icon-btn" onclick="closeModal('courseModal')">&times;</button>
+      </div>
+      <div class="modal-body" id="courseModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Timetable Slot Modal -->
+  <div id="slotModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-sheet small-sheet">
+      <div class="modal-head">
+        <h3>Add Timetable Slot</h3>
+        <button class="icon-btn" onclick="closeModal('slotModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Day</label>
+        <select id="slotDay"></select>
+        <label class="field-label">Course</label>
+        <select id="slotCourse"></select>
+        <div class="row-2">
+          <div>
+            <label class="field-label">Start Time</label>
+            <input id="slotStart" type="time" value="09:00" />
+          </div>
+          <div>
+            <label class="field-label">End Time</label>
+            <input id="slotEnd" type="time" value="11:00" />
+          </div>
+        </div>
+        <label class="field-label">Topic Override (optional)</label>
+        <input id="slotTopic" type="text" placeholder="Uses scheme of work if empty" />
+        <button class="btn btn-primary full" onclick="saveTimetableSlot()">Save Slot</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-sheet small-sheet">
+      <div class="modal-head">
+        <h3>Settings</h3>
+        <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Gemini API Key (optional fallback)</label>
+        <input id="setApiKey" type="password" placeholder="AIza..." />
+        <small class="muted">Not needed inside Claude. Stored locally in your browser only and never included in backups.</small>
+
+        <label class="field-label" style="margin-top:12px;">Your Email (for GPA Coach letters)</label>
+        <input id="setEmail" type="email" placeholder="you@example.com" />
+
+        <div class="btn-row" style="margin-top:16px;">
+          <button class="btn btn-primary" style="flex:1;" onclick="saveSettings()">Save</button>
+          <button class="btn btn-ghost" onclick="exportBackup()">Export JSON</button>
+        </div>
+        <label class="field-label" style="margin-top:16px;">Encrypted backup</label>
+        <small class="muted">Your data is stored only on this device. Make an encrypted backup and keep it somewhere safe. Without the passphrase it cannot be opened.</small>
+        <input id="backupPass" type="password" placeholder="Passphrase (8+ characters)" autocomplete="new-password" />
+        <div class="btn-row">
+          <button class="btn btn-primary" style="flex:1;" onclick="exportEncryptedBackup()">Save encrypted backup</button>
+          <button class="btn btn-ghost" style="flex:1;" onclick="document.getElementById('restoreFile').click()">Restore backup</button>
+        </div>
+        <input id="restoreFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreEncryptedBackup()" />
+        <small class="muted" id="storageStatus"></small>
+        <button class="btn btn-danger full" style="margin-top:10px;" onclick="resetAllData()">Reset All Data</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GPA Coach Modal -->
+  <div id="gpaCoachModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-sheet small-sheet">
+      <div class="modal-head">
+        <div>
+          <span class="badge badge-crimson">PULSE GPA COACH</span>
+          <h3 style="margin-top:6px;">Your CGPA Check-In</h3>
+        </div>
+        <button class="icon-btn" onclick="closeModal('gpaCoachModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="coachSummary" class="muted"></p>
+        <div id="coachTips" class="coach-box"></div>
+        <label class="field-label">Your Email</label>
+        <input id="coachEmailInput" type="email" placeholder="you@example.com" />
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-primary" style="flex:1;" onclick="sendCoachEmail()">Send Letter</button>
+          <button class="btn btn-ghost" onclick="copyCoachLetter()">Copy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app-1.js"></script>
+  <script src="app-2.js"></script>
+</body>
+</html>
