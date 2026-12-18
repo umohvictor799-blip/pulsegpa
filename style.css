@@ -466,3 +466,9 @@ main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 
 :focus:not(:focus-visible) { outline: none; }
 :focus-visible { outline: 2px solid var(--crimson); outline-offset: 2px; }
 .nav-btn, .nav-btn * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* No text-selection highlight anywhere in the app. Text fields still work normally. */
+html, body, body * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+::selection { background: transparent; color: inherit; }
+input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
+input::selection, textarea::selection { background: rgba(127,207,194,.35); }
