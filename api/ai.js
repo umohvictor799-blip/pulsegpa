@@ -45,7 +45,11 @@ async function viaGemini(prompt, key) {
     await new Promise(res => setTimeout(res, 2500));
     r = await send();
   }
-  if (!r.ok) throw new Error('gemini ' + r.status);
+  if (!r.ok) {
+    let msg = '';
+    try { msg = (await r.json()).error.message; } catch (e) { /* no body */ }
+    throw new Error('gemini ' + r.status + (msg ? ': ' + msg.slice(0, 160) : ''));
+  }
   const data = await r.json();
   const part = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
     data.candidates[0].content.parts && data.candidates[0].content.parts[0];
