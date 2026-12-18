@@ -33,17 +33,23 @@ async function viaFree(prompt, system) {
   catch (e1) { return await viaFreeGet(prompt, system); }
 }
 
-async function viaGemini(prompt, key) {
-  const send = () => fetch(GEMINI_URL, {
+const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
+
+async function geminiOnce(model, prompt, key) {
+  return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
-  let r = await send();
-  if (r.status === 429 || r.status === 503) {
-    await new Promise(res => setTimeout(res, 2500));
-    r = await send();
+}
+
+async function viaGemini(prompt, key) {
+  let r = null;
+  for (const model of GEMINI_MODELS) {
+    r = await geminiOnce(model, prompt, key);
+    if (r.status !== 429 && r.status !== 503) break;
+    await new Promise(res => setTimeout(res, 1500));
   }
   if (!r.ok) {
     let msg = '';
