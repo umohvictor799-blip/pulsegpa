@@ -1387,3 +1387,15 @@ function notifySelf(title, body) {
 function notifyIfAway(title, body) {
   if (document.hidden) notifySelf(title, body);
 }
+
+
+/* Stop the blue text-selection box and the Copy / Share menu on press-and-hold.
+   Text boxes keep normal behaviour. */
+document.addEventListener('selectstart', e => {
+  const t = e.target;
+  if (!(t && t.closest && t.closest('input, textarea, [contenteditable="true"]'))) e.preventDefault();
+});
+document.addEventListener('contextmenu', e => {
+  const t = e.target;
+  if (!(t && t.closest && t.closest('input, textarea'))) e.preventDefault();
+});

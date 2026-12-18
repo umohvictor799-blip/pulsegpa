@@ -4,6 +4,7 @@ const ORIGINS = ['https://pulsegpa.vercel.app', 'https://pulsegpa-umohvictor799-
 const MODEL_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
 module.exports = async (req, res) => {
+  console.log('api/ai', req.method, typeof req.body);
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
