@@ -441,7 +441,7 @@ async function callGemini(prompt, asJson) {
     if (!text) throw new Error('empty');
     return text;
   }
-  if (!state.apiKey) throw new Error('nokey');
+  if (!state.apiKey) return serverAi(prompt, asJson);
   const res = await fetch(AI_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': state.apiKey },
@@ -453,6 +453,19 @@ async function callGemini(prompt, asJson) {
   if (!text.trim()) throw new Error('empty');
   if (!asJson) return text.trim();
   return JSON.parse(text.replace(/```json|```/g, '').trim());
+}
+async function serverAi(prompt, asJson) {
+  if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
+  let res;
+  try {
+    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson }) });
+  } catch (e) { throw new Error('nokey'); }
+  if (res.status === 503 || res.status === 404) throw new Error('nokey');
+  if (!res.ok) throw new Error('http ' + res.status);
+  const data = await res.json();
+  if (asJson) return data.json;
+  if (!data.text) throw new Error('empty');
+  return data.text;
 }
 function aiError(e) {
   const code = e && e.code;
