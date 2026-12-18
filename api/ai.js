@@ -56,7 +56,22 @@ function parseJsonReply(text) {
   }
 }
 
+async function check(label, fn) {
+  try { const t = await fn(); return { [label]: 'ok', reply: t.slice(0, 80) }; }
+  catch (e) { return { [label]: 'failed', detail: String(e && e.message || e).slice(0, 200) }; }
+}
+
 module.exports = async (req, res) => {
+  // Diagnostic: GET /api/ai?ping=1 tests each AI source from Vercel's network.
+  if (req.method === 'GET' && req.query && req.query.ping) {
+    const out = {
+      free: await check('free', () => viaFree('Reply with the word OK.', 'Reply briefly.')),
+      gemini: process.env.GEMINI_API_KEY
+        ? await check('gemini', () => viaGemini('Reply with the word OK.', process.env.GEMINI_API_KEY))
+        : 'no GEMINI_API_KEY set'
+    };
+    return res.status(200).json(out);
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
@@ -73,6 +88,6 @@ module.exports = async (req, res) => {
     return res.status(200).json({ text });
   } catch (e) {
     console.log('api/ai failed:', e && e.message);
-    return res.status(502).json({ error: 'upstream' });
+    return res.status(502).json({ error: 'upstream', detail: String(e && e.message || '').slice(0, 200) });
   }
 };

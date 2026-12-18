@@ -480,3 +480,7 @@ input::selection, textarea::selection { background: rgba(127,207,194,.35); }
 .cls-notes .btn { width: auto; margin: 0; flex: 0 0 auto; }
 .note-h { margin: 14px 0 6px; font-size: 15px; color: var(--fg, inherit); }
 .note-ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+/* Remove the blue tap flash everywhere, including buttons, links, chips and cards */
+*, *::before, *::after { -webkit-tap-highlight-color: rgba(0,0,0,0) !important; }
+a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label { -webkit-tap-highlight-color: rgba(0,0,0,0) !important; }
