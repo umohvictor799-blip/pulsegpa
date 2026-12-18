@@ -131,10 +131,10 @@
         <h2 class="section-title">Note Studio</h2>
         <p class="muted small">Generate clear, exam-ready study notes and save them straight to your Notebook.</p>
         <label class="field-label">Course</label>
-        <select id="aiCourseSelect"></select>
+        <select id="aiCourseSelect" onchange="syncTopicFromNote()"></select>
 
         <label class="field-label">Topic Heading</label>
-        <input id="aiTopicInput" type="text" placeholder="e.g., Symmetric vs Asymmetric Encryption" />
+        <input id="aiTopicInput" type="text" placeholder="e.g., Symmetric vs Asymmetric Encryption" oninput="syncTopicFromNote()" />
 
         <label class="field-label">Note Style</label>
         <select id="aiStyleSelect">

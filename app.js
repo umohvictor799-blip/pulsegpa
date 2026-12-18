@@ -488,6 +488,12 @@ function switchTab(id) {
   if (id === 'timetable') renderTimetable();
   if (id === 'notebook') renderNotebook();
   if (id === 'classroom') populateClassroom();
+  if (id === 'ai') {
+    const cc = document.getElementById('aiCourseSelect');
+    if (cc && state.cls.code) cc.value = state.cls.code;
+    const ti = document.getElementById('aiTopicInput');
+    if (ti && !ti.value.trim()) ti.value = state.cls.topic || '';
+  }
   updateNavBadges();
   moveNavIndicator();
 }
@@ -547,6 +553,7 @@ function openAiFromBanner() {
   if (window._bannerSlot) {
     document.getElementById('aiCourseSelect').value = window._bannerSlot.course.code;
     document.getElementById('aiTopicInput').value = window._bannerSlot.topic;
+    setCurrentTopic(window._bannerSlot.course.code, window._bannerSlot.topic);
   }
   switchTab('ai');
 }
@@ -736,9 +743,7 @@ function toggleWeekDone(code, w) {
 
 function sendTopicToAi(code, topic) {
   closeModal('courseModal');
-  state.cls.code = code;
-  state.cls.topic = topic;
-  saveState();
+  setCurrentTopic(code, topic);
   switchTab('classroom');
 }
 
@@ -1187,7 +1192,23 @@ let clsBusy = false;
 function clsTopicList(code) {
   const course = findCourse(code);
   const own = state.topics[code] || [];
-  return own.length ? own : Array.from({ length: 12 }, (_, i) => topicFor(course, i + 1));
+  const defaults = Array.from({ length: 12 }, (_, i) => topicFor(course, i + 1));
+  return [...new Set([...own, ...defaults])];
+}
+/* One current topic for the whole app. Choosing it anywhere (Note Studio, Classroom,
+   a timetable slot, a course) sets it everywhere, and it is added to the Classroom list. */
+function setCurrentTopic(code, topic) {
+  if (!code || !findCourse(code)) return;
+  state.cls.code = code;
+  state.cls.topic = topic || '';
+  if (topic) {
+    state.topics[code] = state.topics[code] || [];
+    if (!state.topics[code].includes(topic)) state.topics[code].push(topic);
+  }
+  saveState();
+}
+function syncTopicFromNote() {
+  setCurrentTopic(document.getElementById('aiCourseSelect').value, document.getElementById('aiTopicInput').value.trim());
 }
 function populateClassroom() {
   const cc = document.getElementById('clsCourse');
@@ -1213,8 +1234,8 @@ function clsCourseChanged() {
   populateClassroom();
 }
 function clsTopicChanged() {
-  state.cls.topic = document.getElementById('clsTopicSelect').value;
-  saveState();
+  setCurrentTopic(state.cls.code, document.getElementById('clsTopicSelect').value);
+  populateClassroom();
 }
 function clsNoteContext(code, topic) {
   const notes = state.notes.filter(n => n.code === code && n.body);

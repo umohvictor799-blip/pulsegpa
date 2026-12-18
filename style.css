@@ -460,3 +460,9 @@ main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 
 .cls-send .icon { width: 20px; height: 20px; }
 .cls-foot { display: flex; justify-content: center; }
 .nav-btn span { font-size: 10.5px; letter-spacing: -0.01em; }
+
+/* No blue tap flash or focus box on taps. Keyboard focus still gets a visible ring. */
+* { -webkit-tap-highlight-color: transparent; }
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible { outline: 2px solid var(--crimson); outline-offset: 2px; }
+.nav-btn, .nav-btn * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
