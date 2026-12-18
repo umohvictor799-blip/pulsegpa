@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>PulseGPA</title>
-  <meta name="claude:search" content="PulseGPA is an academic recovery and CGPA simulator for Nigerian university students. Track daily attendance, video lesson progress, theory tests and objective exams across 100 to 500 level courses, and ask an AI tutor about the topic you just learned. Dark, mobile-first dashboard with a study timer, notebook and grade coach." />
+  <meta name="claude:search" content="PulseGPA is an academic recovery and CGPA simulator for Nigerian university students. Track daily attendance, video lesson progress, theory tests and objective exams across 100 to 500 level courses, and ask the study assistant about the topic you just learned. Dark, mobile-first dashboard with a study timer, notebook and grade coach." />
   <meta name="theme-color" content="#0a0a0f" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon-192.png" type="image/png" />
@@ -66,7 +66,7 @@
         <p class="muted" id="nowTopicText">Add slots in Timetable or tap a course to start studying.</p>
         <div class="btn-row">
           <button class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start Timer</span></button>
-          <button class="btn btn-ghost" onclick="openAiFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>AI Note</span></button>
+          <button class="btn btn-ghost" onclick="openAiFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>Note</span></button>
         </div>
       </div>
 
@@ -84,8 +84,8 @@
         </button>
         <button class="glass quick-tile" onclick="switchTab('ai')">
           <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg></span>
-          <strong>AI Note Studio</strong>
-          <small>Claude Notes</small>
+          <strong>Note Studio</strong>
+          <small>Notes for any topic</small>
         </button>
         <button class="glass quick-tile" onclick="switchTab('notebook')">
           <span class="tile-icon"><svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg></span>
@@ -128,8 +128,8 @@
     <!-- TAB: AI NOTE STUDIO -->
     <section id="tab-ai" class="tab-panel">
       <div class="glass form-card">
-        <h2 class="section-title">AI Note Studio</h2>
-        <p class="muted small">Generate clear, exam-ready study notes with AI and save them directly to your Notebook.</p>
+        <h2 class="section-title">Note Studio</h2>
+        <p class="muted small">Generate clear, exam-ready study notes and save them straight to your Notebook.</p>
         <label class="field-label">Course</label>
         <select id="aiCourseSelect"></select>
 
@@ -182,24 +182,21 @@
         <p class="muted small" style="margin-top:12px;">Timer persists in localStorage even if you switch tabs or reload.</p>
       </div>
     </section>
-    <!-- TAB: AI CLASSROOM -->
+    <!-- TAB: CLASSROOM -->
     <section id="tab-classroom" class="tab-panel">
-      <div class="glass form-card">
-        <span class="label">AI CLASSROOM</span>
-        <h2 class="section-title">Ask about what you just learned</h2>
-        <label class="field-label">Course</label>
-        <select id="clsCourse" onchange="clsCourseChanged()"></select>
-        <label class="field-label">Topic</label>
-        <select id="clsTopicSelect" onchange="clsTopicChanged()"></select>
-        <input id="clsTopicInput" type="text" placeholder="Or type the topic yourself" oninput="clsTopicChanged()" />
-      </div>
-      <div class="glass form-card cls-chat">
-        <div id="clsLog" class="cls-log"></div>
-        <div class="cls-compose">
-          <textarea id="clsInput" rows="2" placeholder="Ask a question about this topic…"></textarea>
-          <button class="btn btn-primary" id="btnClsSend" onclick="clsSend()">Ask</button>
+      <div class="cls-wrap">
+        <div class="cls-head glass">
+          <select id="clsCourse" aria-label="Course" onchange="clsCourseChanged()"></select>
+          <select id="clsTopicSelect" aria-label="Topic" onchange="clsTopicChanged()"></select>
         </div>
-        <button class="btn btn-ghost btn-sm" style="align-self:flex-start;" onclick="clsClear()">Clear this course's chat</button>
+        <div class="cls-chat glass">
+          <div id="clsLog" class="cls-log" aria-live="polite"></div>
+          <form class="cls-compose" onsubmit="event.preventDefault(); clsSend();">
+            <textarea id="clsInput" rows="1" placeholder="Message" aria-label="Message" oninput="clsGrow(this)" onkeydown="clsKey(event)"></textarea>
+            <button class="cls-send" id="btnClsSend" type="submit" aria-label="Send"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
+          </form>
+        </div>
+        <div class="cls-foot"><button class="btn btn-ghost btn-sm" type="button" onclick="clsClear()">Clear chat</button></div>
       </div>
     </section>
 
@@ -217,8 +214,6 @@
     <span class="nav-indicator" aria-hidden="true"></span>
     <button class="nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg><span>Home</span></button>
     <button class="nav-btn" data-tab="courses" onclick="switchTab('courses')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Courses</span></button>
-    <button class="nav-btn" data-tab="timetable" onclick="switchTab('timetable')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span>Schedule</span></button>
-    <button class="nav-btn" data-tab="ai" onclick="switchTab('ai')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>AI Notes</span></button>
     <button class="nav-btn" data-tab="classroom" onclick="switchTab('classroom')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5"/></svg><span>Classroom</span></button>
     <button class="nav-btn" data-tab="notebook" onclick="switchTab('notebook')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg><span>Notes</span></button>
     <button class="nav-btn" data-tab="timer" onclick="switchTab('timer')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3L2 6"/><path d="M22 6l-3-3"/><path d="M10 2h4"/></svg><span>Timer</span></button>
@@ -276,12 +271,20 @@
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="field-label">Gemini API Key (optional fallback)</label>
+        <label class="field-label">Assistant key (optional)</label>
         <input id="setApiKey" type="password" placeholder="AIza..." />
-        <small class="muted">Not needed inside Claude. Stored locally in your browser only and never included in backups.</small>
+        <small class="muted">Powers Classroom and Note Studio on this device. Get one free from Google AI Studio. Stored only in this browser and never included in backups.</small>
 
         <label class="field-label" style="margin-top:12px;">Your Email (for GPA Coach letters)</label>
         <input id="setEmail" type="email" placeholder="you@example.com" />
+
+        <label class="field-label" style="margin-top:12px;">Phone notifications</label>
+        <small class="muted" id="notifStatus">Checking…</small>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn btn-primary" style="flex:1;" onclick="enableNotifications()">Turn on</button>
+          <button class="btn btn-ghost" style="flex:1;" onclick="disableNotifications()">Turn off</button>
+        </div>
+        <small class="muted">Get an alert when a note is ready, a theory test is marked or a Classroom reply arrives while you are in another app.</small>
 
         <div class="btn-row" style="margin-top:16px;">
           <button class="btn btn-primary" style="flex:1;" onclick="saveSettings()">Save</button>
@@ -324,7 +327,6 @@
     </div>
   </div>
 
-  <script src="app-1.js"></script>
-  <script src="app-2.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

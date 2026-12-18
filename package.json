@@ -1,0 +1,9 @@
+{
+  "name": "pulsegpa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PulseGPA study tracker and CGPA simulator",
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}
