@@ -412,7 +412,7 @@ function askConfirm(message) {
     no.style.cssText = 'padding:9px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;cursor:pointer';
     const yes = document.createElement('button');
     yes.type = 'button'; yes.textContent = 'Confirm';
-    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#e11d48;color:#fff;font-weight:600;cursor:pointer';
+    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#2f8f83;color:#fff;font-weight:600;cursor:pointer';
     const done = v => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = e => { if (e.key === 'Escape') done(false); };
     no.onclick = () => done(false);
@@ -664,7 +664,7 @@ function renderCourseModal(code) {
       ${item.options.map((o, j) => {
         const L = 'ABCD'[j];
         const on = ea[i] === L;
-        return `<button class="btn btn-ghost btn-sm full" style="text-align:left;margin-top:6px;${on ? 'background:rgba(225,29,72,.35);border-color:#e11d48;' : ''}" onclick="selectOpt('${code}',${i},'${L}')">${L}. ${esc(o)}</button>`;
+        return `<button class="btn btn-ghost btn-sm full" style="text-align:left;margin-top:6px;${on ? 'background:rgba(47,143,131,.35);border-color:#2f8f83;' : ''}" onclick="selectOpt('${code}',${i},'${L}')">${L}. ${esc(o)}</button>`;
       }).join('')}
     </div>`).join('') + `<button class="btn btn-primary full" style="margin-top:12px;" onclick="submitExam('${code}')">Submit exam</button>` : '<p class="muted small">No objective questions yet.</p>'}
     <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','mcq')">✨ ${mcq.length ? 'New' : 'Generate'} objective questions</button>
@@ -951,7 +951,7 @@ function askText(label, multiline) {
     no.style.cssText = 'padding:9px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;cursor:pointer';
     const yes = document.createElement('button');
     yes.type = 'button'; yes.textContent = 'Save';
-    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#e11d48;color:#fff;font-weight:600;cursor:pointer';
+    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#2f8f83;color:#fff;font-weight:600;cursor:pointer';
     const done = v => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = e => { if (e.key === 'Escape') done(null); };
     no.onclick = () => done(null);
