@@ -450,20 +450,7 @@ async function callGemini(prompt, asJson) {
     if (!text) throw new Error('empty');
     return text;
   }
-  // Server first: it holds a working key. A key typed into Settings is only a fallback.
-  try { return await serverAi(prompt, asJson); }
-  catch (e) { if (!(e && e.message === 'nokey') || !state.apiKey) throw e; }
-  const res = await fetch(AI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': state.apiKey },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-  });
-  if (!res.ok) throw new Error('http ' + res.status);
-  const data = await res.json();
-  let text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!text.trim()) throw new Error('empty');
-  if (!asJson) return text.trim();
-  return JSON.parse(text.replace(/```json|```/g, '').trim());
+  return serverAi(prompt, asJson);
 }
 async function serverAi(prompt, asJson) {
   if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
@@ -480,7 +467,7 @@ async function serverAi(prompt, asJson) {
 }
 function aiError(e) {
   const code = e && e.code;
-  if (e && e.message === 'nokey') return 'The assistant is not connected on this device yet. Add a key in Settings to start.';
+  if (e && e.message === 'nokey') return 'The assistant is not available right now. Try again in a moment.';
   if (code === 'not_granted') return 'Allow the assistant in this app to continue.';
   if (code === 'rate_limited') return 'Too many requests right now. Wait a moment and try again.';
   if (code === 'sampling_disabled') return 'The assistant is not available for your account here.';
@@ -923,7 +910,6 @@ async function generateAiNote() {
   const topic = document.getElementById('aiTopicInput').value.trim();
   const style = document.getElementById('aiStyleSelect').value;
   if (!topic) return flash('Enter a topic first.');
-  if (!(await sampleReady) && !state.apiKey) { openSettings(); return flash('Add a key in Settings to use Note Studio on this device.'); }
   const btn = document.getElementById('btnGenerateNote');
   const original = btn.innerHTML;
   btn.textContent = 'Generating...';
@@ -1095,7 +1081,7 @@ function openGpaCoach() {
     ? weak.map(w => `• <b>${esc(w.code)}</b> (${w.score}%) — review the scheme of work and take a practice quiz.`).join('<br>')
     : '• Check in for attendance today.<br>• Log a Focus Timer session.<br>• Generate a note for your current topic.';
   document.getElementById('coachEmailInput').value = state.email || '';
-  window._coachLetter = `Hi,\n\nYour PulseGPA check-in shows a current CGPA of ${cgpa.toFixed(2)}.\n\nRecommended Next Steps:\n1. Study your weakest course for 30 minutes using the Focus Timer.\n2. Generate simplified notes in Note Studio.\n3. Keep your attendance streak going.\n\n— PulseGPA Academic Coach`;
+  window._coachLetter = `Hi${(state.profile && state.profile.name) ? ' ' + state.profile.name : ''},\n\nYour PulseGPA check-in shows a current CGPA of ${cgpa.toFixed(2)}.\n\nRecommended Next Steps:\n1. Study your weakest course for 30 minutes using the Focus Timer.\n2. Generate simplified notes in Note Studio.\n3. Keep your attendance streak going.\n\n— PulseGPA Academic Coach`;
   document.getElementById('gpaCoachModal').style.display = 'flex';
 }
 function sendCoachEmail() {
@@ -1110,9 +1096,19 @@ function copyCoachLetter() {
 }
 
 /* ---------- settings, backup, reset ---------- */
+function prefsNow() {
+  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard' }, state.prefs || {});
+}
 function openSettings() {
-  document.getElementById('setApiKey').value = state.apiKey || '';
+  const P = prefsNow();
+  document.getElementById('setName').value = (state.profile && state.profile.name) || '';
+  document.getElementById('setMatric').value = (state.profile && state.profile.matric) || '';
   document.getElementById('setEmail').value = state.email || '';
+  document.getElementById('setAnswerLength').value = P.answerLength;
+  document.getElementById('setNoteDetail').value = P.noteDetail;
+  document.getElementById('setNotifyNotes').checked = P.notifyNotes;
+  document.getElementById('setNotifyMarks').checked = P.notifyMarks;
+  document.getElementById('setNotifyClass').checked = P.notifyClass;
   renderNotifStatus();
   const syncNote = dbLive
     ? 'Cloud sync is on: a private copy of your data follows you to other devices.'
@@ -1123,8 +1119,15 @@ function openSettings() {
   document.getElementById('settingsModal').style.display = 'flex';
 }
 function saveSettings() {
-  state.apiKey = document.getElementById('setApiKey').value.trim();
+  state.profile = { name: document.getElementById('setName').value.trim().slice(0, 60), matric: document.getElementById('setMatric').value.trim().slice(0, 30) };
   state.email = document.getElementById('setEmail').value.trim();
+  state.prefs = {
+    answerLength: document.getElementById('setAnswerLength').value,
+    noteDetail: document.getElementById('setNoteDetail').value,
+    notifyNotes: document.getElementById('setNotifyNotes').checked,
+    notifyMarks: document.getElementById('setNotifyMarks').checked,
+    notifyClass: document.getElementById('setNotifyClass').checked
+  };
   saveState(); closeModal('settingsModal');
   flash('Settings saved!');
 }
@@ -1135,7 +1138,7 @@ function exportBackup() {
   state.lastBackup = Date.now(); saveState();
 }
 async function resetAllData() {
-  if (!(await askConfirm('Erase all PulseGPA progress, notes and your API key? This also removes the cloud copy.'))) return;
+  if (!(await askConfirm('Erase all PulseGPA progress, notes and settings? This also removes the cloud copy.'))) return;
   try { localStorage.removeItem('pulsegpa_v2'); } catch {}
   idbDel('state').catch(() => {});
   clearTimeout(dbTimer); dbDirty = false;
@@ -1264,7 +1267,7 @@ function renderClsLog() {
   if (!log) return;
   const msgs = state.chat[state.cls.code] || [];
   const bubbles = msgs.map(m => {
-    const action = m.needsKey ? '<button class="cls-action" type="button" onclick="openSettings()">Add key in Settings</button>' : '';
+    const action = '';
     return `<div class="cls-msg ${m.role === 'user' ? 'user' : 'ai'}${m.error ? ' error' : ''}">${esc(m.text)}${action}</div>`;
   }).join('');
   const typing = clsBusy ? '<div class="cls-msg ai typing" aria-label="Typing"><span></span><span></span><span></span></div>' : '';
@@ -1297,7 +1300,7 @@ async function clsSend() {
   document.getElementById('btnClsSend').disabled = true;
   saveState(); renderClsLog();
   const notes = clsNoteContext(code, topic);
-  const prompt = `You are a patient, precise university study partner for ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity). The student is on the topic "${topic}". Continue the conversation naturally from what was already discussed and from the student's notes below. Explain clearly, with a short example where it helps. Keep replies under 250 words unless asked for more. Do not invent references.\n${notes ? '\n' + notes : ''}${prior ? '\nConversation so far:\n' + prior + '\n' : ''}\nStudent: ${q}\nYou:`;
+  const prompt = `You are a patient, precise university study partner for ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity). The student is on the topic "${topic}". Continue the conversation naturally from what was already discussed and from the student's notes below. Explain clearly, with a short example where it helps. ${{short: 'Keep replies under 100 words.', normal: 'Keep replies under 250 words unless asked for more.', detailed: 'Give a thorough reply of up to 500 words.'}[prefsNow().answerLength] || 'Keep replies under 250 words unless asked for more.'} Do not invent references.\n${notes ? '\n' + notes : ''}${prior ? '\nConversation so far:\n' + prior + '\n' : ''}\nStudent: ${q}\nYou:`;
   try {
     const text = await callGemini(prompt, false);
     hist.push({ role: 'ai', text });
@@ -1401,7 +1404,12 @@ function notifySelf(title, body) {
     .catch(() => {});
 }
 function notifyIfAway(title, body) {
-  if (document.hidden) notifySelf(title, body);
+  if (!document.hidden) return;
+  const P = prefsNow(), t = String(title).toLowerCase();
+  if (t.includes('note') && !P.notifyNotes) return;
+  if (t.includes('marked') && !P.notifyMarks) return;
+  if (t.includes('classroom') && !P.notifyClass) return;
+  notifySelf(title, body);
 }
 
 
@@ -1426,7 +1434,7 @@ async function generateTopicNotes() {
   const btn = document.getElementById('btnClsNotes');
   btn.disabled = true; btn.textContent = 'Writing…';
   try {
-    const prompt = `Write study notes for the university course ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity) on the topic "${topic}". Break the topic into its key subtopics. Use clear, accurate, exam-ready language. Return only JSON in exactly this shape: {"title": string, "sections": [{"heading": string, "points": [string, string, ...]}]}. Use 4 to 6 sections, each with 3 to 5 short points. Headings must name specific subtopics. No markdown and no references.`;
+    const prompt = `Write study notes for the university course ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity) on the topic "${topic}". Break the topic into its key subtopics. Use clear, accurate, exam-ready language. Return only JSON in exactly this shape: {"title": string, "sections": [{"heading": string, "points": [string, string, ...]}]}. ${{brief: 'Use 3 to 4 sections, each with 2 to 3 short points.', standard: 'Use 4 to 6 sections, each with 3 to 5 short points.', indepth: 'Use 6 to 8 sections, each with 4 to 6 points, with a worked example where useful.'}[prefsNow().noteDetail] || 'Use 4 to 6 sections, each with 3 to 5 short points.'} Headings must name specific subtopics. No markdown and no references.`;
     const data = await callGemini(prompt, true);
     const sections = (data && Array.isArray(data.sections) ? data.sections : [])
       .filter(sec => sec && typeof sec.heading === 'string' && Array.isArray(sec.points) && sec.points.length)

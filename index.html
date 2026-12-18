@@ -278,12 +278,32 @@
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="field-label">Assistant key (optional)</label>
-        <input id="setApiKey" type="password" placeholder="AIza..." />
-        <small class="muted">Powers Classroom and Note Studio on this device. Get one free from Google AI Studio. Stored only in this browser and never included in backups.</small>
+        <label class="field-label">Your name</label>
+        <input id="setName" type="text" maxlength="60" placeholder="e.g., Victor Umoh" autocomplete="name" />
+        <label class="field-label" style="margin-top:12px;">Matric number</label>
+        <input id="setMatric" type="text" maxlength="30" placeholder="e.g., FUTIA/CYB/22/001" />
 
-        <label class="field-label" style="margin-top:12px;">Your Email (for GPA Coach letters)</label>
+        <label class="field-label" style="margin-top:12px;">Email (for GPA Coach letters)</label>
         <input id="setEmail" type="email" placeholder="you@example.com" />
+
+        <label class="field-label" style="margin-top:16px;">Classroom answers</label>
+        <select id="setAnswerLength">
+          <option value="short">Short (under 100 words)</option>
+          <option value="normal">Normal (under 250 words)</option>
+          <option value="detailed">Detailed (up to 500 words)</option>
+        </select>
+
+        <label class="field-label" style="margin-top:12px;">Generated note detail</label>
+        <select id="setNoteDetail">
+          <option value="brief">Brief (3 to 4 sections)</option>
+          <option value="standard">Standard (4 to 6 sections)</option>
+          <option value="indepth">In-depth (6 to 8 sections)</option>
+        </select>
+
+        <label class="field-label" style="margin-top:16px;">Alerts when the app is in the background</label>
+        <label class="row-between small" style="margin-top:6px;"><span>Notes are ready</span><input id="setNotifyNotes" type="checkbox" style="width:auto;" /></label>
+        <label class="row-between small" style="margin-top:6px;"><span>Theory test is marked</span><input id="setNotifyMarks" type="checkbox" style="width:auto;" /></label>
+        <label class="row-between small" style="margin-top:6px;"><span>Classroom reply arrives</span><input id="setNotifyClass" type="checkbox" style="width:auto;" /></label>
 
         <label class="field-label" style="margin-top:12px;">Phone notifications</label>
         <small class="muted" id="notifStatus">Checking…</small>
