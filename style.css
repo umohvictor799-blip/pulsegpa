@@ -487,3 +487,8 @@ input::selection, textarea::selection { background: rgba(127,207,194,.35); }
 /* Remove the blue tap flash everywhere, including buttons, links, chips and cards */
 *, *::before, *::after { -webkit-tap-highlight-color: rgba(0,0,0,0) !important; }
 a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label { -webkit-tap-highlight-color: rgba(0,0,0,0) !important; }
+
+/* ---------- account box in Settings ---------- */
+.account-box { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.account-form { display: flex; flex-direction: column; gap: 8px; }
+.account-form input { width: 100%; }

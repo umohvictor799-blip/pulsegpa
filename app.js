@@ -140,9 +140,9 @@ function loadState() {
 }
 let state = loadState();
 
-/* Cloud sync state: the Claude `db` capability keeps one private document per viewer,
-   data/users/<id>/state. The API key is never sent there. */
-let dbDoc = null, dbLive = false, dbDirty = false, dbWriting = false, dbTimer = null;
+/* Cloud sync: a signed-in user keeps one saved copy of their data on the PulseGPA server
+   (api/account.js). The API key is never sent. Signing out keeps the data on this device. */
+let cloudUser = null, dbLive = false, dbDirty = false, dbWriting = false, dbTimer = null;
 
 function saveState() {
   state.savedAt = Date.now();
@@ -155,27 +155,31 @@ function saveState() {
 }
 
 function scheduleDbSave() {
-  if (!dbDoc || !dbLive) return;
+  if (!cloudUser || !dbLive) return;
   dbDirty = true;
   clearTimeout(dbTimer);
   dbTimer = setTimeout(flushDb, 900);
 }
-const DB_FATAL = ['invalid_argument', 'not_granted', 'revoked', 'capability_disabled', 'capability_removed', 'transform_error', 'quota_exceeded'];
 async function flushDb() {
-  if (!dbDoc || !dbLive || dbWriting || !dbDirty) return;
+  if (!cloudUser || !dbLive || dbWriting || !dbDirty) return;
   const copy = Object.assign({}, state); delete copy.apiKey;
   const body = { savedAt: state.savedAt || 0, state: copy };
-  if (new Blob([JSON.stringify(body)]).size > 250000) {
+  if (new Blob([JSON.stringify(body)]).size > 2000000) {
     dbDirty = false;
     return flash('Your data is too large for cloud sync. It is still saved on this device. Export a backup in Settings.');
   }
   dbDirty = false; dbWriting = true;
   let ok = true;
-  try { await dbDoc.set(body); }
-  catch (e) {
+  try {
+    const r = await fetch('/api/account?action=state', {
+      method: 'PUT', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (r.status === 401) { cloudUser = null; dbLive = false; renderAccount(); flash('You were signed out. Your data is still saved on this device.'); }
+    else if (!r.ok) throw new Error('save');
+  } catch {
     ok = false;
-    if (e && DB_FATAL.includes(e.code)) { dbLive = false; }
-    else { dbDirty = true; clearTimeout(dbTimer); dbTimer = setTimeout(flushDb, 5000); }
+    if (cloudUser) { dbDirty = true; clearTimeout(dbTimer); dbTimer = setTimeout(flushDb, 5000); }
   } finally { dbWriting = false; }
   if (ok && dbDirty) scheduleDbSave();
 }
@@ -183,29 +187,123 @@ function hasLocalData() {
   return Object.keys(state.progress).length + Object.keys(state.quiz).length + Object.keys(state.topics).length +
     Object.keys(state.books).length + state.notes.length + state.timetable.length > 0;
 }
-async function initCloudSync() {
-  const [db, user] = await Promise.all([getCap('db'), getCap('user')]);
-  if (!db) return;
-  let uid = null;
-  try { uid = user ? await user.id() : null; } catch {}
-  if (!uid) return;
-  try { dbDoc = db.doc('data/users/' + uid + '/state'); } catch { dbDoc = null; return; }
-  let snap;
-  try { snap = await dbDoc.get(); } catch { dbDoc = null; return; }
+async function apiCall(action, method, payload) {
+  const opts = { method: method || 'GET', credentials: 'same-origin', headers: {} };
+  if (payload) { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
+  const r = await fetch('/api/account?action=' + action, opts);
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+/* Attach this device to the signed-in account: take the newer copy, or upload this device's data. */
+async function startCloud(user) {
+  cloudUser = user;
+  const remote = await apiCall('state');
+  if (!remote.ok) { cloudUser = null; renderAccount(); return; }
   dbLive = true;
-  const remote = snap.exists ? snap.data() : null;
-  if (remote && remote.state && (remote.savedAt || 0) > (state.savedAt || 0)) {
-    // The cloud copy is newer (saved from another device): adopt it and keep this device's API key.
-    state = Object.assign(clone(defaultState), remote.state, { apiKey: state.apiKey, savedAt: remote.savedAt });
+  const rs = remote.data;
+  if (rs.state && (rs.savedAt || 0) > (state.savedAt || 0)) {
+    state = Object.assign(clone(defaultState), rs.state, { savedAt: rs.savedAt });
     try { localStorage.setItem('pulsegpa_v2', JSON.stringify(state)); } catch {}
     location.reload();
     return;
   }
-  if (hasLocalData() && (!remote || (state.savedAt || 0) > (remote.savedAt || 0))) {
+  if (hasLocalData() && (!rs.state || (state.savedAt || 0) > (rs.savedAt || 0))) {
     if (!state.savedAt) state.savedAt = Date.now();
     scheduleDbSave();
   }
+  renderAccount();
 }
+async function initCloudSync() {
+  const me = await apiCall('me');
+  if (me.ok && me.data.user) await startCloud(me.data.user);
+  else renderAccount();
+}
+
+/* ---------- account box in Settings ---------- */
+const ACCOUNT_ERRORS = {
+  credentials: 'That email or password is not right.',
+  exists: 'An account with this email already exists. Sign in instead.',
+  password: 'Use a password of at least 8 characters.',
+  email: 'Enter a valid email address.',
+  google: 'Google sign-in could not be confirmed. Try again.',
+  google_off: 'Google sign-in is not set up yet.'
+};
+function renderAccount() {
+  const box = document.getElementById('accountBox');
+  if (!box) return;
+  box.textContent = '';
+  const line = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; box.appendChild(el); return el; };
+  if (cloudUser) {
+    line('p', 'Signed in as ' + cloudUser.email + '. Your data is saved to your account and follows you to other devices.', 'muted small');
+    const out = document.createElement('button');
+    out.className = 'btn btn-ghost full'; out.type = 'button'; out.textContent = 'Sign out';
+    out.onclick = accountSignOut;
+    box.appendChild(out);
+    return;
+  }
+  line('p', 'Sign in to keep your data safe and use it on other devices. Without an account, your data stays on this device.', 'muted small');
+  const f = document.createElement('div');
+  f.className = 'account-form';
+  f.innerHTML = '<input id="accName" type="text" maxlength="80" placeholder="Name (for new accounts)" autocomplete="name" />' +
+    '<input id="accEmail" type="email" maxlength="200" placeholder="Email" autocomplete="email" />' +
+    '<input id="accPass" type="password" maxlength="200" placeholder="Password (8+ characters)" autocomplete="current-password" />' +
+    '<div class="btn-row"><button class="btn btn-primary" style="flex:1;" type="button" id="accLogin">Sign in</button>' +
+    '<button class="btn btn-ghost" style="flex:1;" type="button" id="accRegister">Create account</button></div>' +
+    '<small class="muted" id="accMsg" role="status"></small>' +
+    '<div id="gsiButton" style="margin-top:8px;"></div>';
+  box.appendChild(f);
+  document.getElementById('accLogin').onclick = () => accountSubmit('login');
+  document.getElementById('accRegister').onclick = () => accountSubmit('register');
+  loadGoogleSignIn();
+}
+function accountMessage(text) { const m = document.getElementById('accMsg'); if (m) m.textContent = text; }
+async function accountSubmit(mode) {
+  const email = (document.getElementById('accEmail').value || '').trim();
+  const password = document.getElementById('accPass').value || '';
+  const name = (document.getElementById('accName').value || '').trim();
+  if (!email || !password) return accountMessage('Enter your email and password.');
+  accountMessage(mode === 'login' ? 'Signing in…' : 'Creating your account…');
+  const res = await apiCall(mode, 'POST', mode === 'login' ? { email, password } : { email, password, name });
+  if (!res.ok) return accountMessage(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
+  accountMessage('');
+  await startCloud(res.data.user);
+  flash(mode === 'login' ? 'Signed in. Your data is now saved to your account.' : 'Account created. Your data is now saved to it.');
+}
+async function accountSignOut() {
+  if (!(await askConfirm('Sign out? Your data stays on this device, and cloud saving stops until you sign in again.'))) return;
+  await apiCall('logout', 'POST');
+  cloudUser = null; dbLive = false; clearTimeout(dbTimer); dbDirty = false;
+  renderAccount();
+  flash('Signed out.');
+}
+/* Google sign-in: shown only once the server has a GOOGLE_CLIENT_ID configured. */
+let gsiLoaded = false;
+async function loadGoogleSignIn() {
+  const cfg = await apiCall('config');
+  const clientId = cfg.ok && cfg.data.googleClientId;
+  const slot = document.getElementById('gsiButton');
+  if (!clientId || !slot) return;
+  const render = () => {
+    if (!window.google || !google.accounts || !google.accounts.id) return;
+    google.accounts.id.initialize({
+      client_id: clientId,
+      callback: async resp => {
+        const res = await apiCall('google', 'POST', { credential: resp.credential });
+        if (!res.ok) return accountMessage(ACCOUNT_ERRORS[res.data.error] || 'Google sign-in failed.');
+        await startCloud(res.data.user);
+        flash('Signed in with Google.');
+      }
+    });
+    google.accounts.id.renderButton(slot, { theme: 'filled_black', size: 'large', text: 'signin_with', width: 280 });
+  };
+  if (gsiLoaded) return render();
+  gsiLoaded = true;
+  const s = document.createElement('script');
+  s.src = 'https://accounts.google.com/gsi/client';
+  s.async = true; s.onload = render;
+  document.head.appendChild(s);
+}
+
 function idbDel(key) {
   return idbOpen().then(db => new Promise((resolve, reject) => {
     const tx = db.transaction('kv', 'readwrite');
@@ -1110,9 +1208,10 @@ function openSettings() {
   document.getElementById('setNotifyMarks').checked = P.notifyMarks;
   document.getElementById('setNotifyClass').checked = P.notifyClass;
   renderNotifStatus();
-  const syncNote = dbLive
-    ? 'Cloud sync is on: a private copy of your data follows you to other devices.'
-    : 'Cloud sync is off: your data stays on this device. Save an encrypted backup regularly.';
+  const syncNote = cloudUser
+    ? 'Cloud saving is on for ' + cloudUser.email + '.'
+    : 'Cloud saving is off: your data stays on this device. Save an encrypted backup regularly.';
+  renderAccount();
   document.getElementById('storageStatus').textContent = syncNote + ' ' + (storageProtected
     ? 'Browser storage is protected from automatic clearing.'
     : 'Browser may clear this data when space is low.');
@@ -1142,7 +1241,7 @@ async function resetAllData() {
   try { localStorage.removeItem('pulsegpa_v2'); } catch {}
   idbDel('state').catch(() => {});
   clearTimeout(dbTimer); dbDirty = false;
-  if (dbDoc && dbLive) dbDoc.delete().catch(() => {});
+  if (cloudUser && dbLive) await apiCall('state', 'DELETE').catch(() => {});
   state = clone(defaultState);
   closeModal('settingsModal');
   populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); updateTimerUI();
