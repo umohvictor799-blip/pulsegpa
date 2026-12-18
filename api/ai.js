@@ -53,12 +53,11 @@ async function getText(prompt, json) {
   const system = json ? 'You are a precise study assistant. Reply with only valid JSON, no commentary, no code fences.'
                       : 'You are a patient, accurate university study assistant.';
   const full = json ? prompt + '\n\nReturn only valid JSON.' : prompt;
-  try {
-    return await viaFree(full, system);
-  } catch (e) {
-    if (!process.env.GEMINI_API_KEY) throw e;
-    return await viaGemini(full, process.env.GEMINI_API_KEY);
+  if (process.env.GEMINI_API_KEY) {
+    try { return await viaGemini(full, process.env.GEMINI_API_KEY); }
+    catch (e) { console.log('gemini failed, trying free source:', e && e.message); }
   }
+  return await viaFree(full, system);
 }
 
 function parseJsonReply(text) {
