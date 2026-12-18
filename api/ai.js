@@ -34,12 +34,17 @@ async function viaFree(prompt, system) {
 }
 
 async function viaGemini(prompt, key) {
-  const r = await fetch(GEMINI_URL, {
+  const send = () => fetch(GEMINI_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
+  let r = await send();
+  if (r.status === 429 || r.status === 503) {
+    await new Promise(res => setTimeout(res, 2500));
+    r = await send();
+  }
   if (!r.ok) throw new Error('gemini ' + r.status);
   const data = await r.json();
   const part = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
