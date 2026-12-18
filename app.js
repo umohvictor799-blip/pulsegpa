@@ -1186,6 +1186,49 @@ function moveNavIndicator() {
   ind.style.setProperty('--ind-w', r.width + 'px');
   ind.style.setProperty('--ind-x', (r.left - n.left - nav.clientLeft) + 'px');
 }
+/* Press and hold a nav icon, then slide across the bar to open each page as the finger passes it. */
+let navSuppressClick = false;
+(function navSlide() {
+  const nav = document.querySelector('.bottom-nav');
+  if (!nav) return;
+  let press = null;
+  nav.addEventListener('pointerdown', e => {
+    const btn = e.target.closest && e.target.closest('.nav-btn');
+    if (!btn) return;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false, dragged: false, last: btn.dataset.tab, timer: null };
+    press.timer = setTimeout(() => { if (press) press.active = true; }, 160);
+  });
+  nav.addEventListener('pointermove', e => {
+    if (!press || e.pointerId !== press.id) return;
+    const dx = Math.abs(e.clientX - press.x), dy = Math.abs(e.clientY - press.y);
+    if (!press.active && dx > 8 && dx > dy) { press.active = true; }
+    if (!press.active) return;
+    if (dx > 6 || dy > 6) press.dragged = true;
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const btn = under && under.closest && under.closest('.nav-btn');
+    if (btn && btn.dataset.tab && btn.dataset.tab !== press.last) {
+      press.last = btn.dataset.tab;
+      switchTab(press.last);
+      if (navigator.vibrate) navigator.vibrate(5);
+    }
+  });
+  const finish = e => {
+    if (!press || e.pointerId !== press.id) return;
+    clearTimeout(press.timer);
+    if (press.dragged) navSuppressClick = true;
+    press = null;
+  };
+  nav.addEventListener('pointerup', finish);
+  nav.addEventListener('pointercancel', finish);
+  /* After a slide, the release must not also trigger the button it ended on. */
+  nav.addEventListener('click', e => {
+    if (!navSuppressClick) return;
+    navSuppressClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+})();
+
 function setNavBadge(tab, val, dot) {
   const b = document.querySelector(`.nav-btn[data-tab="${tab}"]`);
   if (!b) return;
@@ -1342,8 +1385,35 @@ initCloudSync().catch(() => {});
 
 /* Offline support and home-screen install (guarded: not every host allows service workers). */
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  /* When a newer app version takes over from an older cached one, reload once so the phone runs the new code. */
+  const hadWorker = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadWorker && !reloaded) { reloaded = true; location.reload(); }
+  });
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) { /* ignore */ }
 }
+window.__pgBooted = true;
+
+/* If the app fails to start, show a clear message with a reload button instead of a blank screen. */
+function showStartError() {
+  if (window.__pgBooted || document.getElementById('startError')) return;
+  const box = document.createElement('div');
+  box.id = 'startError';
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:90px;z-index:999;padding:14px 16px;border-radius:16px;background:#1d2a28;color:#e8f4f1;border:1px solid rgba(79,184,168,.35);font:600 14px system-ui,sans-serif;display:flex;gap:12px;align-items:center;justify-content:space-between;';
+  const msg = document.createElement('span');
+  msg.textContent = 'PulseGPA did not finish loading.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = 'Reload';
+  btn.style.cssText = 'padding:8px 14px;border-radius:10px;border:0;background:#4fb8a8;color:#06201c;font-weight:700;cursor:pointer;';
+  btn.onclick = () => location.reload();
+  box.append(msg, btn);
+  document.body.appendChild(box);
+}
+window.addEventListener('error', showStartError);
+window.addEventListener('unhandledrejection', showStartError);
 
 
 /* ---------- Phone notifications (Web Push) ----------

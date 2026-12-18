@@ -68,7 +68,7 @@ main { padding: 14px 16px; max-width: 720px; margin: 0 auto; }
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(8px);
   padding: 16px;
   margin-bottom: 14px;
   box-shadow: 0 12px 30px rgba(0,0,0,0.35);
@@ -346,8 +346,8 @@ textarea { resize: vertical; font-family: inherit; line-height: 1.5; }
 body { padding-bottom: calc(var(--nav-h) + 40px + env(safe-area-inset-bottom)); }
 main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 auto; }
 
-.tab-panel.active { animation: panelIn .5s var(--ease) both; }
-@keyframes panelIn { from { opacity: 0; transform: translateY(12px) scale(.99); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+.tab-panel.active { animation: panelIn .22s ease-out both; }
+@keyframes panelIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* Floating pill nav with a sliding liquid indicator */
 .bottom-nav {
@@ -360,10 +360,12 @@ main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 
   border-radius: 28px;
   border: 1px solid rgba(255,255,255,.12);
   background: rgba(18,18,28,.62);
-  backdrop-filter: blur(22px) saturate(170%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 20px 44px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.09);
-  transition: width .4s var(--ease);
+  transition: width .25s var(--ease);
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
 }
 .nav-indicator {
   position: absolute; top: 7px; bottom: 7px; left: 0;
@@ -372,7 +374,8 @@ main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 
   border-radius: 22px;
   background: linear-gradient(135deg, rgba(79,184,168,.95), rgba(36,118,108,.8));
   box-shadow: 0 10px 26px rgba(47,143,131,.38), inset 0 1px 0 rgba(255,255,255,.28);
-  transition: transform .6s var(--ease), width .6s var(--ease);
+  transition: transform .32s var(--ease), width .32s var(--ease);
+  will-change: transform, width;
   z-index: 0;
   pointer-events: none;
 }
@@ -382,7 +385,7 @@ main { max-width: min(1120px, 100%); padding: clamp(12px, 3vw, 28px); margin: 0 
   justify-content: center;
   border-radius: 22px;
   color: var(--muted);
-  transition: color .35s, transform .3s var(--ease);
+  transition: color .2s, transform .2s var(--ease);
 }
 .nav-btn:active { transform: scale(.92); }
 .nav-btn .icon { transition: transform .5s var(--ease); }
