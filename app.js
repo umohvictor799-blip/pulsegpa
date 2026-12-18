@@ -450,7 +450,9 @@ async function callGemini(prompt, asJson) {
     if (!text) throw new Error('empty');
     return text;
   }
-  if (!state.apiKey) return serverAi(prompt, asJson);
+  // Server first: it holds a working key. A key typed into Settings is only a fallback.
+  try { return await serverAi(prompt, asJson); }
+  catch (e) { if (!(e && e.message === 'nokey') || !state.apiKey) throw e; }
   const res = await fetch(AI_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': state.apiKey },
