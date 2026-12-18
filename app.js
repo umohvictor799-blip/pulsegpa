@@ -221,7 +221,7 @@ async function startCloud(user) {
   }
   migrateRegistration();
   renderAccount();
-  if (!state.reg.done) openGate(user.regNo ? 'level' : 'profile');
+  if (!state.reg.done) openGate('level');
   else { closeGate(); refreshAll(); }
 }
 async function initCloudSync() {
@@ -233,16 +233,13 @@ async function initCloudSync() {
 }
 
 const ACCOUNT_ERRORS = {
-  credentials: 'That Gmail address or password is not right.',
+  credentials: 'That registration number or password is not right.',
   exists: 'An account with this Gmail address already exists. Sign in instead.',
   gmail: 'Use your Gmail address, the one ending in @gmail.com.',
-  regno: 'Enter a valid school registration number (letters, numbers, / . and -).',
-  regno_taken: 'That registration number is already linked to another account.',
-  regno_set: 'Your registration number is already set on this account.',
   name: 'Enter your full name.',
   password: 'Use a password of at least 8 characters.',
   google: 'Google sign-in could not be confirmed. Try again.',
-  google_off: 'Google sign-in is not set up yet. Use your Gmail and password.'
+  google_off: 'Google sign-in is not set up yet. Use your registration number and password.'
 };
 
 /* ---------- sign-in and course registration (full-screen steps) ---------- */
@@ -277,7 +274,7 @@ function openGate(step) {
 function gateRender() {
   const el = document.getElementById('authGate');
   if (!el) return;
-  const map = { signin: gateSigninHtml, profile: gateProfileHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml };
+  const map = { signin: gateSigninHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml };
   el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
   if (gate.step === 'signin') loadGoogleSignIn();
   const first = el.querySelector('input, button');
@@ -293,13 +290,14 @@ function gateSigninHtml() {
   const up = gate.mode === 'up';
   return `<p class="gate-brand">Pulse<span>GPA</span></p>
     <h2 id="gateTitle">${up ? 'Create your account' : 'Sign in'}</h2>
-    <p class="muted small">${up ? 'Use your own details. Your registration number identifies your records.' : 'Sign in with the Gmail address you registered with.'}</p>
+    <p class="muted small">${up ? 'Use your name and Gmail address. Your school registration number is given to you when the account is created.' : 'Sign in with the registration number given to you by PulseGPA.'}</p>
     <div class="seg" role="tablist">
       <button type="button" class="${up ? '' : 'on'}" onclick="gateMode('in')">Sign in</button>
       <button type="button" class="${up ? 'on' : ''}" onclick="gateMode('up')">Create account</button>
     </div>
-    ${up ? gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true) + gateField('gReg', 'School registration number', 'text', 'off', 'e.g., FUTIA/CYB/22/001', true) : ''}
-    ${gateField('gEmail', 'Gmail address', 'email', 'email', 'you@gmail.com', true)}
+    ${up
+      ? gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true) + gateField('gEmail', 'Gmail address', 'email', 'email', 'you@gmail.com', true)
+      : gateField('gReg', 'Registration number', 'text', 'username', 'e.g., 025/CYB/001', true)}
     ${gateField('gPass', up ? 'Password (8+ characters)' : 'Password', 'password', up ? 'new-password' : 'current-password', '', false)}
     <button class="btn btn-primary full" type="button" onclick="gateSubmit()">${up ? 'Create account' : 'Sign in'}</button>
     <small class="muted" id="gMsg" role="status"></small>
@@ -308,36 +306,24 @@ function gateSigninHtml() {
 function gateMode(m) { gate.mode = m; gateRender(); }
 async function gateSubmit() {
   const up = gate.mode === 'up';
-  const email = gateValue('gEmail').trim().toLowerCase();
   const password = gateValue('gPass');
-  const name = gateValue('gName').trim();
+  if (up) {
+    const name = gateValue('gName').trim();
+    const email = gateValue('gEmail').trim().toLowerCase();
+    if (!name || !email || !password) return gateMsg('Enter your name, Gmail address and password.');
+    gateMsg('Creating your account…');
+    const res = await apiCall('register', 'POST', { name, email, password });
+    if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
+    return startCloud(res.data.user);
+  }
   const regNo = gateValue('gReg').trim();
-  if (!email || !password) return gateMsg('Enter your Gmail address and password.');
-  if (up && (!name || !regNo)) return gateMsg('Enter your name and school registration number.');
-  gateMsg(up ? 'Creating your account…' : 'Signing in…');
-  const res = await apiCall(up ? 'register' : 'login', 'POST', up ? { name, email, regNo, password } : { email, password });
+  if (!regNo || !password) return gateMsg('Enter your registration number and password.');
+  gateMsg('Signing in…');
+  const res = await apiCall('login', 'POST', { regNo, password });
   if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
   await startCloud(res.data.user);
 }
 function gateValue(id) { const f = document.getElementById(id); return f ? f.value : ''; }
-function gateProfileHtml() {
-  return `<p class="gate-brand">Pulse<span>GPA</span></p>
-    <h2 id="gateTitle">Finish your profile</h2>
-    <p class="muted small">Your Google account does not have your name and school registration number yet. Enter them once.</p>
-    ${gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true)}
-    ${gateField('gReg', 'School registration number', 'text', 'off', 'e.g., FUTIA/CYB/22/001', true)}
-    <button class="btn btn-primary full" type="button" onclick="gateProfileSubmit()">Continue</button>
-    <small class="muted" id="gMsg" role="status"></small>`;
-}
-async function gateProfileSubmit() {
-  const name = gateValue('gName').trim();
-  const regNo = gateValue('gReg').trim();
-  if (!name || !regNo) return gateMsg('Enter your name and school registration number.');
-  gateMsg('Saving…');
-  const res = await apiCall('profile', 'POST', { name, regNo });
-  if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not save. Try again.');
-  await startCloud(res.data.user);
-}
 function gateLevelHtml() {
   const canClose = state.reg && state.reg.done;
   return `<p class="gate-step">Step 1 of 3</p>

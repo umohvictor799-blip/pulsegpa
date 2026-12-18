@@ -1,4 +1,6 @@
-// Accounts and cloud saving. Sign-up needs a name, a Gmail address, a school registration number and a password.
+// Accounts and cloud saving. Sign-up needs a name, a Gmail address and a password.
+// The app gives every student a registration number in the form 025/CYB/001 (sequential).
+// Students sign in with that number and their password.
 // Passwords are hashed with scrypt. Sessions are random tokens stored only as SHA-256 hashes.
 // Each user has one saved copy of their data (courses, notes, progress) in Neon Postgres.
 const crypto = require('crypto');
@@ -62,9 +64,21 @@ async function startSession(res, userId) {
 }
 
 const validGmail = e => typeof e === 'string' && e.length <= 200 && /^[a-z0-9._%+-]+@gmail\.com$/.test(e);
-const validRegNo = r => typeof r === 'string' && /^[A-Z0-9\/\-.]{4,30}$/.test(r);
 const cleanName = n => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 80);
-const cleanReg = r => String(r || '').trim().toUpperCase();
+// Accepts 025/CYB/001, 025-cyb-001, 025cyb001 and similar, and returns the canonical form.
+const canonicalReg = raw => {
+  const m = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').match(/^(\d{3})(CYB)(\d{3,})$/);
+  return m ? m[1] + '/' + m[2] + '/' + m[3] : '';
+};
+// Every student gets a registration number once, the first time the account is used.
+async function ensureRegNo(row) {
+  if (!row || row.reg_no) return row;
+  const r = await db().query(
+    "UPDATE users SET reg_no = '025/CYB/' || lpad(nextval('reg_seq')::text, 3, '0') WHERE id = $1 AND reg_no IS NULL RETURNING id, email, name, reg_no",
+    [row.id]
+  );
+  return r.rows[0] || row;
+}
 
 module.exports = async (req, res) => {
   const origin = req.headers.origin || '';
@@ -80,37 +94,36 @@ module.exports = async (req, res) => {
     if (action === 'me') {
       const u = await currentUser(req);
       if (!u) return res.status(401).json({ error: 'signed_out' });
-      return res.status(200).json({ user: publicUser(u) });
+      return res.status(200).json({ user: publicUser(await ensureRegNo(u)) });
     }
 
     if (action === 'register' && req.method === 'POST') {
       const name = cleanName(body.name);
       const email = String(body.email || '').trim().toLowerCase();
-      const regNo = cleanReg(body.regNo);
       const password = String(body.password || '');
       if (name.length < 2) return res.status(400).json({ error: 'name' });
       if (!validGmail(email)) return res.status(400).json({ error: 'gmail' });
-      if (!validRegNo(regNo)) return res.status(400).json({ error: 'regno' });
       if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'password' });
-      const taken = await db().query('SELECT email, reg_no FROM users WHERE email = $1 OR reg_no = $2', [email, regNo]);
-      if (taken.rows.some(r => r.email === email)) return res.status(409).json({ error: 'exists' });
-      if (taken.rows.length) return res.status(409).json({ error: 'regno_taken' });
+      const exists = await db().query('SELECT id FROM users WHERE email = $1', [email]);
+      if (exists.rows.length) return res.status(409).json({ error: 'exists' });
       const r = await db().query(
-        'INSERT INTO users (email, pass_hash, name, reg_no) VALUES ($1, $2, $3, $4) RETURNING id, email, name, reg_no',
-        [email, hashPassword(password), name, regNo]
+        'INSERT INTO users (email, pass_hash, name) VALUES ($1, $2, $3) RETURNING id, email, name, reg_no',
+        [email, hashPassword(password), name]
       );
-      await startSession(res, r.rows[0].id);
-      return res.status(201).json({ user: publicUser(r.rows[0]) });
+      const row = await ensureRegNo(r.rows[0]);
+      await startSession(res, row.id);
+      return res.status(201).json({ user: publicUser(row) });
     }
 
     if (action === 'login' && req.method === 'POST') {
-      const email = String(body.email || '').trim().toLowerCase();
+      const regNo = canonicalReg(body.regNo);
       const password = String(body.password || '');
-      const r = await db().query('SELECT id, email, name, reg_no, pass_hash FROM users WHERE email = $1', [email]);
+      if (!regNo) return res.status(401).json({ error: 'credentials' });
+      const r = await db().query('SELECT id, email, name, reg_no, pass_hash FROM users WHERE reg_no = $1', [regNo]);
       const u = r.rows[0];
       if (!u || !checkPassword(password, u.pass_hash)) return res.status(401).json({ error: 'credentials' });
       await startSession(res, u.id);
-      return res.status(200).json({ user: publicUser(u) });
+      return res.status(200).json({ user: publicUser(await ensureRegNo(u)) });
     }
 
     if (action === 'google' && req.method === 'POST') {
@@ -129,26 +142,9 @@ module.exports = async (req, res) => {
          RETURNING id, email, name, reg_no`,
         [email, String(info.sub), cleanName(info.name)]
       );
-      await startSession(res, r.rows[0].id);
-      return res.status(200).json({ user: publicUser(r.rows[0]) });
-    }
-
-    if (action === 'profile' && req.method === 'POST') {
-      // Used once by Google sign-ins, which do not yet have a name and registration number on the account.
-      const u = await currentUser(req);
-      if (!u) return res.status(401).json({ error: 'signed_out' });
-      if (u.reg_no) return res.status(409).json({ error: 'regno_set' });
-      const name = cleanName(body.name);
-      const regNo = cleanReg(body.regNo);
-      if (name.length < 2) return res.status(400).json({ error: 'name' });
-      if (!validRegNo(regNo)) return res.status(400).json({ error: 'regno' });
-      try {
-        const r = await db().query('UPDATE users SET name = $2, reg_no = $3 WHERE id = $1 RETURNING id, email, name, reg_no', [u.id, name, regNo]);
-        return res.status(200).json({ user: publicUser(r.rows[0]) });
-      } catch (e) {
-        if (e && e.code === '23505') return res.status(409).json({ error: 'regno_taken' });
-        throw e;
-      }
+      const row = await ensureRegNo(r.rows[0]);
+      await startSession(res, row.id);
+      return res.status(200).json({ user: publicUser(row) });
     }
 
     if (action === 'logout' && req.method === 'POST') {
