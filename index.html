@@ -189,6 +189,13 @@
           <select id="clsCourse" aria-label="Course" onchange="clsCourseChanged()"></select>
           <select id="clsTopicSelect" aria-label="Topic" onchange="clsTopicChanged()"></select>
         </div>
+        <div class="cls-notes glass" id="clsNotesBar" hidden>
+          <div>
+            <span class="label">NEXT STEP</span>
+            <strong id="clsNotesTopic"></strong>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnClsNotes" type="button" onclick="generateTopicNotes()">Generate notes</button>
+        </div>
         <div class="cls-chat glass">
           <div id="clsLog" class="cls-log" aria-live="polite"></div>
           <form class="cls-compose" onsubmit="event.preventDefault(); clsSend();">

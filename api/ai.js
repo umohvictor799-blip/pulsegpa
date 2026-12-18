@@ -1,37 +1,78 @@
-// Server-side AI for the public site. The Gemini key lives in the GEMINI_API_KEY
-// environment variable, never in the page or the repo.
+// AI for the public site. Tries a free service that needs no API key first.
+// If that is unavailable and GEMINI_API_KEY is set, uses Gemini. Keys stay on the server.
 const ORIGINS = ['https://pulsegpa.vercel.app', 'https://pulsegpa-umohvictor799-2492.vercel.app'];
-const MODEL_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const FREE_URL = 'https://text.pollinations.ai/openai';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const TIMEOUT_MS = 25000;
+
+async function viaFree(prompt, system) {
+  const r = await fetch(FREE_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'openai', messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }),
+    signal: AbortSignal.timeout(TIMEOUT_MS)
+  });
+  if (!r.ok) throw new Error('free ' + r.status);
+  const data = await r.json();
+  const text = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+  if (!text.trim()) throw new Error('free empty');
+  return text.trim();
+}
+
+async function viaGemini(prompt, key) {
+  const r = await fetch(GEMINI_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+    signal: AbortSignal.timeout(TIMEOUT_MS)
+  });
+  if (!r.ok) throw new Error('gemini ' + r.status);
+  const data = await r.json();
+  const part = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
+    data.candidates[0].content.parts && data.candidates[0].content.parts[0];
+  const text = ((part && part.text) || '').trim();
+  if (!text) throw new Error('gemini empty');
+  return text;
+}
+
+async function getText(prompt, json) {
+  const system = json ? 'You are a precise study assistant. Reply with only valid JSON, no commentary, no code fences.'
+                      : 'You are a patient, accurate university study assistant.';
+  const full = json ? prompt + '\n\nReturn only valid JSON.' : prompt;
+  try {
+    return await viaFree(full, system);
+  } catch (e) {
+    if (!process.env.GEMINI_API_KEY) throw e;
+    return await viaGemini(full, process.env.GEMINI_API_KEY);
+  }
+}
+
+function parseJsonReply(text) {
+  const clean = text.replace(/```json|```/g, '').trim();
+  try { return JSON.parse(clean); } catch (e) {
+    const a = clean.indexOf('{'), b = clean.lastIndexOf('}');
+    if (a >= 0 && b > a) return JSON.parse(clean.slice(a, b + 1));
+    throw e;
+  }
+}
 
 module.exports = async (req, res) => {
-  console.log('api/ai', req.method, typeof req.body);
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) return res.status(503).json({ error: 'not_configured' });
   const { prompt, json } = req.body || {};
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) {
     return res.status(400).json({ error: 'prompt' });
   }
   try {
-    const r = await fetch(MODEL_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-    });
-    if (!r.ok) return res.status(502).json({ error: 'upstream' });
-    const data = await r.json();
-    const part = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
-      data.candidates[0].content.parts && data.candidates[0].content.parts[0];
-    const text = ((part && part.text) || '').trim();
-    if (!text) return res.status(502).json({ error: 'empty' });
+    const text = await getText(prompt, !!json);
     if (json) {
-      try { return res.status(200).json({ json: JSON.parse(text.replace(/```json|```/g, '').trim()) }); }
+      try { return res.status(200).json({ json: parseJsonReply(text) }); }
       catch (e) { return res.status(502).json({ error: 'invalid_json' }); }
     }
     return res.status(200).json({ text });
   } catch (e) {
+    console.log('api/ai failed:', e && e.message);
     return res.status(502).json({ error: 'upstream' });
   }
 };

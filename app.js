@@ -998,8 +998,8 @@ function renderNotebook() {
         <span class="badge badge-green">${esc(n.code)}</span>
         <small class="muted">${esc(n.date)}</small>
       </div>
-      <div class="course-title" style="margin-top:6px;">${esc(n.topic)}</div>
-      <p class="muted small" style="white-space:pre-wrap;max-height:110px;overflow:hidden;">${esc(n.body)}</p>
+      <div class="course-title" style="margin-top:6px;">${esc(n.title || n.topic)}</div>
+      ${n.sections ? `<div>${n.sections.map(sec => `<h4 class="note-h">${esc(sec.heading)}</h4><ul class="note-ul">${sec.points.map(pt => `<li>${esc(pt)}</li>`).join('')}</ul>`).join('')}</div>` : `<p class="muted small" style="white-space:pre-wrap;max-height:110px;overflow:hidden;">${esc(n.body)}</p>`}
       <div class="btn-row">
         <button class="btn btn-ghost btn-sm" onclick="copyNote(${n.id})">Copy</button>
         <button class="btn btn-danger btn-sm" onclick="deleteNote(${n.id})">Delete</button>
@@ -1222,6 +1222,11 @@ function populateClassroom() {
     if (![...sel.options].some(o => o.value === state.cls.topic)) sel.insertAdjacentHTML('afterbegin', `<option value="${esc(state.cls.topic)}">${esc(state.cls.topic)}</option>`);
     sel.value = state.cls.topic;
   }
+  const bar = document.getElementById('clsNotesBar');
+  if (bar) {
+    bar.hidden = !state.cls.topic;
+    document.getElementById('clsNotesTopic').textContent = state.cls.topic || '';
+  }
   renderClsLog();
 }
 function clsTopic() {
@@ -1399,3 +1404,38 @@ document.addEventListener('contextmenu', e => {
   const t = e.target;
   if (!(t && t.closest && t.closest('input, textarea'))) e.preventDefault();
 });
+
+
+/* ---------- Topic -> AI notes -> Notebook ---------- */
+async function generateTopicNotes() {
+  const code = state.cls.code;
+  const course = findCourse(code);
+  const topic = state.cls.topic;
+  if (!course || !topic) return flash('Pick a topic first');
+  const btn = document.getElementById('btnClsNotes');
+  btn.disabled = true; btn.textContent = 'Writing…';
+  try {
+    const prompt = `Write study notes for the university course ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity) on the topic "${topic}". Break the topic into its key subtopics. Use clear, accurate, exam-ready language. Return only JSON in exactly this shape: {"title": string, "sections": [{"heading": string, "points": [string, string, ...]}]}. Use 4 to 6 sections, each with 3 to 5 short points. Headings must name specific subtopics. No markdown and no references.`;
+    const data = await callGemini(prompt, true);
+    const sections = (data && Array.isArray(data.sections) ? data.sections : [])
+      .filter(sec => sec && typeof sec.heading === 'string' && Array.isArray(sec.points) && sec.points.length)
+      .slice(0, 8)
+      .map(sec => ({
+        heading: String(sec.heading).slice(0, 120),
+        points: sec.points.map(pt => String(pt).slice(0, 400)).slice(0, 8)
+      }));
+    if (!sections.length) throw new Error('invalid_json');
+    const title = String((data && data.title) || topic).slice(0, 140);
+    const body = title + '\n\n' + sections.map(sec => sec.heading + '\n' + sec.points.map(pt => '- ' + pt).join('\n')).join('\n\n');
+    state.notes.unshift({ id: Date.now(), code, topic, title, body, sections, date: new Date().toLocaleDateString() });
+    saveState(); updateDashboard();
+    flash('Notes are ready');
+    notifyIfAway('Your notes are ready', topic);
+    switchTab('notebook');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch (e) {
+    flash(aiError(e));
+  } finally {
+    btn.disabled = false; btn.textContent = 'Generate notes';
+  }
+}

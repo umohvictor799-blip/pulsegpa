@@ -472,3 +472,11 @@ html, body, body * { -webkit-user-select: none; user-select: none; -webkit-touch
 ::selection { background: transparent; color: inherit; }
 input, textarea, select, [contenteditable="true"] { -webkit-user-select: text; user-select: text; }
 input::selection, textarea::selection { background: rgba(127,207,194,.35); }
+
+[hidden] { display: none !important; }
+.cls-notes { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
+.cls-notes .label { display: block; font-size: 10px; font-weight: 700; letter-spacing: .08em; color: var(--muted); }
+.cls-notes strong { display: block; font-size: 15px; line-height: 1.35; }
+.cls-notes .btn { width: auto; margin: 0; flex: 0 0 auto; }
+.note-h { margin: 14px 0 6px; font-size: 15px; color: var(--fg, inherit); }
+.note-ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; line-height: 1.6; }

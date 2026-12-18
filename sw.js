@@ -1,4 +1,4 @@
-const CACHE = 'pulsegpa-shell-v4';
+const CACHE = 'pulsegpa-shell-v5';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
@@ -21,7 +21,9 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match('./index.html')));
     return;
   }
-  e.respondWith(caches.match(req).then(hit => hit || fetch(req)));
+  e.respondWith(fetch(req)
+    .then(res => { if (res.ok) caches.open(CACHE).then(c => c.put(req, res.clone())); return res; })
+    .catch(() => caches.match(req)));
 });
 
 /* Push: show the alert even when PulseGPA is closed */
