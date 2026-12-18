@@ -2,21 +2,35 @@
 // If that is unavailable and GEMINI_API_KEY is set, uses Gemini. Keys stay on the server.
 const ORIGINS = ['https://pulsegpa.vercel.app', 'https://pulsegpa-umohvictor799-2492.vercel.app'];
 const FREE_URL = 'https://text.pollinations.ai/openai';
+const FREE_GET_URL = 'https://text.pollinations.ai/';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 const TIMEOUT_MS = 25000;
 
-async function viaFree(prompt, system) {
+async function viaFreePost(prompt, system) {
   const r = await fetch(FREE_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'openai', messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: 'openai', messages: [{ role: 'user', content: system + '\n\n' + prompt }] }),
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
-  if (!r.ok) throw new Error('free ' + r.status);
+  if (!r.ok) throw new Error('post ' + r.status);
   const data = await r.json();
   const text = (data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-  if (!text.trim()) throw new Error('free empty');
+  if (!text.trim()) throw new Error('post empty');
   return text.trim();
+}
+
+async function viaFreeGet(prompt, system) {
+  const r = await fetch(FREE_GET_URL + encodeURIComponent(system + '\n\n' + prompt), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!r.ok) throw new Error('get ' + r.status);
+  const text = (await r.text()).trim();
+  if (!text) throw new Error('get empty');
+  return text;
+}
+
+async function viaFree(prompt, system) {
+  try { return await viaFreePost(prompt, system); }
+  catch (e1) { return await viaFreeGet(prompt, system); }
 }
 
 async function viaGemini(prompt, key) {
@@ -65,7 +79,8 @@ module.exports = async (req, res) => {
   // Diagnostic: GET /api/ai?ping=1 tests each AI source from Vercel's network.
   if (req.method === 'GET' && req.query && req.query.ping) {
     const out = {
-      free: await check('free', () => viaFree('Reply with the word OK.', 'Reply briefly.')),
+      freePost: await check('post', () => viaFreePost('Reply with the word OK.', 'Reply briefly.')),
+      freeGet: await check('get', () => viaFreeGet('Reply with the word OK.', 'Reply briefly.')),
       gemini: process.env.GEMINI_API_KEY
         ? await check('gemini', () => viaGemini('Reply with the word OK.', process.env.GEMINI_API_KEY))
         : 'no GEMINI_API_KEY set'
