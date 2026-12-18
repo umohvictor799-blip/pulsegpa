@@ -3,7 +3,7 @@
 const ORIGINS = ['https://pulsegpa.vercel.app', 'https://pulsegpa-umohvictor799-2492.vercel.app'];
 const FREE_URL = 'https://text.pollinations.ai/openai';
 const FREE_GET_URL = 'https://text.pollinations.ai/';
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent';
 const TIMEOUT_MS = 25000;
 
 async function viaFreePost(prompt, system) {
