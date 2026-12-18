@@ -126,7 +126,9 @@ const defaultState = {
   timetable: [],
   timer: { running: false, startTime: null, elapsedBefore: 0, code: COURSES[0].code, topic: '' },
   coach: { history: [], lastAlertAt: 0 },
-  lastBackup: 0
+  lastBackup: 0,
+  owner: '',      // email of the account this device last signed in with
+  reg: { done: false, level: '', carryovers: [], courses: [] }
 };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -196,87 +198,239 @@ async function apiCall(action, method, payload) {
 }
 /* Attach this device to the signed-in account: take the newer copy, or upload this device's data. */
 async function startCloud(user) {
+  if (state.owner && state.owner !== user.email) {
+    // Another account used this device: its data must not mix into this account.
+    state = clone(defaultState);
+    try { localStorage.removeItem('pulsegpa_v2'); } catch {}
+  }
   cloudUser = user;
   const remote = await apiCall('state');
   if (!remote.ok) { cloudUser = null; renderAccount(); return; }
   dbLive = true;
   const rs = remote.data;
   if (rs.state && (rs.savedAt || 0) > (state.savedAt || 0)) {
-    state = Object.assign(clone(defaultState), rs.state, { savedAt: rs.savedAt });
+    state = Object.assign(clone(defaultState), rs.state, { savedAt: rs.savedAt, owner: user.email });
     try { localStorage.setItem('pulsegpa_v2', JSON.stringify(state)); } catch {}
     location.reload();
     return;
   }
+  if (!state.owner) state.owner = user.email;
   if (hasLocalData() && (!rs.state || (state.savedAt || 0) > (rs.savedAt || 0))) {
     if (!state.savedAt) state.savedAt = Date.now();
     scheduleDbSave();
   }
+  migrateRegistration();
   renderAccount();
+  if (!state.reg.done) openGate(user.regNo ? 'level' : 'profile');
+  else { closeGate(); refreshAll(); }
 }
 async function initCloudSync() {
+  migrateRegistration();
   const me = await apiCall('me');
-  if (me.ok && me.data.user) await startCloud(me.data.user);
-  else renderAccount();
+  if (me.ok && me.data.user) return startCloud(me.data.user);
+  if (me.status === 401) { cloudUser = null; renderAccount(); openGate('signin'); return; }
+  renderAccount(); // server not reachable: keep working on this device
 }
 
-/* ---------- account box in Settings ---------- */
 const ACCOUNT_ERRORS = {
-  credentials: 'That email or password is not right.',
-  exists: 'An account with this email already exists. Sign in instead.',
+  credentials: 'That Gmail address or password is not right.',
+  exists: 'An account with this Gmail address already exists. Sign in instead.',
+  gmail: 'Use your Gmail address, the one ending in @gmail.com.',
+  regno: 'Enter a valid school registration number (letters, numbers, / . and -).',
+  regno_taken: 'That registration number is already linked to another account.',
+  regno_set: 'Your registration number is already set on this account.',
+  name: 'Enter your full name.',
   password: 'Use a password of at least 8 characters.',
-  email: 'Enter a valid email address.',
   google: 'Google sign-in could not be confirmed. Try again.',
-  google_off: 'Google sign-in is not set up yet.'
+  google_off: 'Google sign-in is not set up yet. Use your Gmail and password.'
 };
-function renderAccount() {
-  const box = document.getElementById('accountBox');
-  if (!box) return;
-  box.textContent = '';
-  const line = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; box.appendChild(el); return el; };
-  if (cloudUser) {
-    line('p', 'Signed in as ' + cloudUser.email + '. Your data is saved to your account and follows you to other devices.', 'muted small');
-    const out = document.createElement('button');
-    out.className = 'btn btn-ghost full'; out.type = 'button'; out.textContent = 'Sign out';
-    out.onclick = accountSignOut;
-    box.appendChild(out);
-    return;
-  }
-  line('p', 'Sign in to keep your data safe and use it on other devices. Without an account, your data stays on this device.', 'muted small');
-  const f = document.createElement('div');
-  f.className = 'account-form';
-  f.innerHTML = '<input id="accName" type="text" maxlength="80" placeholder="Name (for new accounts)" autocomplete="name" />' +
-    '<input id="accEmail" type="email" maxlength="200" placeholder="Email" autocomplete="email" />' +
-    '<input id="accPass" type="password" maxlength="200" placeholder="Password (8+ characters)" autocomplete="current-password" />' +
-    '<div class="btn-row"><button class="btn btn-primary" style="flex:1;" type="button" id="accLogin">Sign in</button>' +
-    '<button class="btn btn-ghost" style="flex:1;" type="button" id="accRegister">Create account</button></div>' +
-    '<small class="muted" id="accMsg" role="status"></small>' +
-    '<div id="gsiButton" style="margin-top:8px;"></div>';
-  box.appendChild(f);
-  document.getElementById('accLogin').onclick = () => accountSubmit('login');
-  document.getElementById('accRegister').onclick = () => accountSubmit('register');
-  loadGoogleSignIn();
+
+/* ---------- sign-in and course registration (full-screen steps) ---------- */
+const LEVELS = ['100', '200', '300', '400', '500'];
+const gate = { step: '', mode: 'in', fields: {}, level: '', carry: [], courses: [] };
+function myCourses() {
+  if (!state.reg || !state.reg.done) return COURSES;
+  const set = new Set(state.reg.courses || []);
+  return COURSES.filter(c => set.has(c.code));
 }
-function accountMessage(text) { const m = document.getElementById('accMsg'); if (m) m.textContent = text; }
-async function accountSubmit(mode) {
-  const email = (document.getElementById('accEmail').value || '').trim();
-  const password = document.getElementById('accPass').value || '';
-  const name = (document.getElementById('accName').value || '').trim();
-  if (!email || !password) return accountMessage('Enter your email and password.');
-  accountMessage(mode === 'login' ? 'Signing in…' : 'Creating your account…');
-  const res = await apiCall(mode, 'POST', mode === 'login' ? { email, password } : { email, password, name });
-  if (!res.ok) return accountMessage(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
-  accountMessage('');
+function migrateRegistration() {
+  if (!state.reg) state.reg = { done: false, level: '', carryovers: [], courses: [] };
+  // Devices that already have progress keep the courses they were using.
+  const have = Object.keys(state.progress || {}).filter(code => findCourse(code));
+  if (!state.reg.done && have.length) {
+    state.reg = { done: true, level: '', carryovers: [], courses: have };
+    saveState();
+  }
+}
+function refreshAll() {
+  populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); renderTimetable();
+  populateClassroom(); updateNavBadges(); renderAccount();
+}
+function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
+function openGate(step) {
+  gate.step = step;
+  if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; }
+  let el = document.getElementById('authGate');
+  if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
+  gateRender();
+}
+function gateRender() {
+  const el = document.getElementById('authGate');
+  if (!el) return;
+  const map = { signin: gateSigninHtml, profile: gateProfileHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml };
+  el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
+  if (gate.step === 'signin') loadGoogleSignIn();
+  const first = el.querySelector('input, button');
+  if (first && gate.step !== 'level') first.focus();
+}
+function gateField(id, label, type, ac, ph, keep) {
+  const val = keep ? esc(gate.fields[id] || '') : '';
+  return `<label class="field-label" for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${ac}" placeholder="${esc(ph || '')}" value="${val}" oninput="gateKeep(this)" />`;
+}
+function gateKeep(el) { if (el.type !== 'password') gate.fields[el.id] = el.value; }
+function gateMsg(text) { const m = document.getElementById('gMsg'); if (m) m.textContent = text; }
+function gateSigninHtml() {
+  const up = gate.mode === 'up';
+  return `<p class="gate-brand">Pulse<span>GPA</span></p>
+    <h2 id="gateTitle">${up ? 'Create your account' : 'Sign in'}</h2>
+    <p class="muted small">${up ? 'Use your own details. Your registration number identifies your records.' : 'Sign in with the Gmail address you registered with.'}</p>
+    <div class="seg" role="tablist">
+      <button type="button" class="${up ? '' : 'on'}" onclick="gateMode('in')">Sign in</button>
+      <button type="button" class="${up ? 'on' : ''}" onclick="gateMode('up')">Create account</button>
+    </div>
+    ${up ? gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true) + gateField('gReg', 'School registration number', 'text', 'off', 'e.g., FUTIA/CYB/22/001', true) : ''}
+    ${gateField('gEmail', 'Gmail address', 'email', 'email', 'you@gmail.com', true)}
+    ${gateField('gPass', up ? 'Password (8+ characters)' : 'Password', 'password', up ? 'new-password' : 'current-password', '', false)}
+    <button class="btn btn-primary full" type="button" onclick="gateSubmit()">${up ? 'Create account' : 'Sign in'}</button>
+    <small class="muted" id="gMsg" role="status"></small>
+    <div id="gsiButton" class="gsi-slot"></div>`;
+}
+function gateMode(m) { gate.mode = m; gateRender(); }
+async function gateSubmit() {
+  const up = gate.mode === 'up';
+  const email = gateValue('gEmail').trim().toLowerCase();
+  const password = gateValue('gPass');
+  const name = gateValue('gName').trim();
+  const regNo = gateValue('gReg').trim();
+  if (!email || !password) return gateMsg('Enter your Gmail address and password.');
+  if (up && (!name || !regNo)) return gateMsg('Enter your name and school registration number.');
+  gateMsg(up ? 'Creating your account…' : 'Signing in…');
+  const res = await apiCall(up ? 'register' : 'login', 'POST', up ? { name, email, regNo, password } : { email, password });
+  if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
   await startCloud(res.data.user);
-  flash(mode === 'login' ? 'Signed in. Your data is now saved to your account.' : 'Account created. Your data is now saved to it.');
+}
+function gateValue(id) { const f = document.getElementById(id); return f ? f.value : ''; }
+function gateProfileHtml() {
+  return `<p class="gate-brand">Pulse<span>GPA</span></p>
+    <h2 id="gateTitle">Finish your profile</h2>
+    <p class="muted small">Your Google account does not have your name and school registration number yet. Enter them once.</p>
+    ${gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true)}
+    ${gateField('gReg', 'School registration number', 'text', 'off', 'e.g., FUTIA/CYB/22/001', true)}
+    <button class="btn btn-primary full" type="button" onclick="gateProfileSubmit()">Continue</button>
+    <small class="muted" id="gMsg" role="status"></small>`;
+}
+async function gateProfileSubmit() {
+  const name = gateValue('gName').trim();
+  const regNo = gateValue('gReg').trim();
+  if (!name || !regNo) return gateMsg('Enter your name and school registration number.');
+  gateMsg('Saving…');
+  const res = await apiCall('profile', 'POST', { name, regNo });
+  if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not save. Try again.');
+  await startCloud(res.data.user);
+}
+function gateLevelHtml() {
+  const canClose = state.reg && state.reg.done;
+  return `<p class="gate-step">Step 1 of 3</p>
+    <h2 id="gateTitle">Choose your level</h2>
+    <p class="muted small">Pick the level you are in this session. Your courses for that level come next.</p>
+    <div class="level-grid">${LEVELS.map(l => `<button type="button" class="level-btn" onclick="gatePickLevel('${l}')"><strong>${l} Level</strong><small>Year ${Number(l) / 100}</small></button>`).join('')}</div>
+    ${canClose ? '<button class="btn btn-ghost full" type="button" onclick="closeGate()">Keep my current courses</button>' : ''}`;
+}
+function gatePickLevel(l) {
+  gate.level = l; gate.carry = [];
+  if (l === '100') return gateGoCourses();
+  gate.step = 'carry'; gateRender();
+}
+function gateCarryHtml() {
+  const prev = String(Number(gate.level) - 100);
+  return `<p class="gate-step">Step 2 of 3</p>
+    <h2 id="gateTitle">Do you have carryovers?</h2>
+    <p class="muted small">A carryover is a ${prev} Level course you did not pass and still need to take.</p>
+    <div class="btn-row">
+      <button class="btn btn-primary" type="button" onclick="gateCarryAnswer(true)">Yes</button>
+      <button class="btn btn-ghost" type="button" onclick="gateCarryAnswer(false)">No</button>
+    </div>
+    <button class="btn btn-ghost full" type="button" onclick="openGate('level')">Back</button>`;
+}
+function gateCarryAnswer(yes) {
+  if (!yes) { gate.carry = []; return gateGoCourses(); }
+  gate.step = 'carrypick'; gateRender();
+}
+function gateCarryPickHtml() {
+  const prev = String(Number(gate.level) - 100);
+  const list = COURSES.filter(c => c.level === prev);
+  return `<p class="gate-step">Step 2 of 3</p>
+    <h2 id="gateTitle">Select your carryovers</h2>
+    <p class="muted small">Tick each ${prev} Level course you still have to take.</p>
+    <div class="pick-list">${list.map(c => `<label class="pick"><input type="checkbox" value="${c.code}" ${gate.carry.includes(c.code) ? 'checked' : ''} onchange="gateTick(this,'carry')" /><span><b>${c.code}</b> ${esc(c.title)}<small>${c.units} units · ${c.sem} semester</small></span></label>`).join('')}</div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" onclick="gateCarryAnswer(true)">Back</button>
+      <button class="btn btn-primary" type="button" onclick="gateCarryDone()">Continue</button>
+    </div>`;
+}
+function gateTick(el, list) {
+  const set = new Set(gate[list]);
+  if (el.checked) set.add(el.value); else set.delete(el.value);
+  gate[list] = Array.from(set);
+}
+function gateCarryDone() { gateGoCourses(); }
+function gateGoCourses() {
+  const lvl = COURSES.filter(c => c.level === gate.level).map(c => c.code);
+  gate.courses = Array.from(new Set([...lvl, ...gate.carry]));
+  gate.step = 'courses'; gateRender();
+}
+function gateCoursesHtml() {
+  const lvl = COURSES.filter(c => c.level === gate.level);
+  const carry = COURSES.filter(c => gate.carry.includes(c.code) && c.level !== gate.level);
+  const row = c => `<label class="pick"><input type="checkbox" value="${c.code}" ${gate.courses.includes(c.code) ? 'checked' : ''} onchange="gateTick(this,'courses')" /><span><b>${c.code}</b> ${esc(c.title)}<small>${c.units} units</small></span></label>`;
+  const sem = s => lvl.filter(c => c.sem === s);
+  return `<p class="gate-step">Step 3 of 3</p>
+    <h2 id="gateTitle">Your ${gate.level} Level courses</h2>
+    <p class="muted small">Every course is ticked. Untick any you are not taking.</p>
+    ${carry.length ? `<div class="pick-head">Carryovers from ${Number(gate.level) - 100} Level</div><div class="pick-list">${carry.map(row).join('')}</div>` : ''}
+    <div class="pick-head">First semester</div><div class="pick-list">${sem('1st').map(row).join('')}</div>
+    <div class="pick-head">Second semester</div><div class="pick-list">${sem('2nd').map(row).join('')}</div>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" onclick="openGate('level')">Back</button>
+      <button class="btn btn-primary" type="button" onclick="gateSave()">Save my courses</button>
+    </div>
+    <small class="muted" id="gMsg" role="status"></small>`;
+}
+function gateSave() {
+  const codes = COURSES.filter(c => gate.courses.includes(c.code)).map(c => c.code);
+  if (!codes.length) return gateMsg('Select at least one course.');
+  state.reg = {
+    done: true,
+    level: gate.level,
+    carryovers: gate.carry.filter(c => codes.includes(c)),
+    courses: codes
+  };
+  saveState();
+  flushDb();
+  closeGate();
+  refreshAll();
+  flash('Your ' + gate.level + ' Level courses are saved to your account.');
 }
 async function accountSignOut() {
-  if (!(await askConfirm('Sign out? Your data stays on this device, and cloud saving stops until you sign in again.'))) return;
+  if (!(await askConfirm('Sign out of PulseGPA on this device? Your data stays saved to your account.'))) return;
   await apiCall('logout', 'POST');
   cloudUser = null; dbLive = false; clearTimeout(dbTimer); dbDirty = false;
-  renderAccount();
-  flash('Signed out.');
+  state = clone(defaultState);
+  try { localStorage.removeItem('pulsegpa_v2'); } catch {}
+  idbDel('state').catch(() => {});
+  location.reload();
 }
-/* Google sign-in: shown only once the server has a GOOGLE_CLIENT_ID configured. */
+/* Google sign-in, shown on the sign-in page once the server has GOOGLE_CLIENT_ID set. */
 let gsiLoaded = false;
 async function loadGoogleSignIn() {
   const cfg = await apiCall('config');
@@ -289,9 +443,8 @@ async function loadGoogleSignIn() {
       client_id: clientId,
       callback: async resp => {
         const res = await apiCall('google', 'POST', { credential: resp.credential });
-        if (!res.ok) return accountMessage(ACCOUNT_ERRORS[res.data.error] || 'Google sign-in failed.');
+        if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Google sign-in failed.');
         await startCloud(res.data.user);
-        flash('Signed in with Google.');
       }
     });
     google.accounts.id.renderButton(slot, { theme: 'filled_black', size: 'large', text: 'signin_with', width: 280 });
@@ -302,6 +455,23 @@ async function loadGoogleSignIn() {
   s.src = 'https://accounts.google.com/gsi/client';
   s.async = true; s.onload = render;
   document.head.appendChild(s);
+}
+function renderAccount() {
+  const box = document.getElementById('accountBox');
+  if (!box) return;
+  box.textContent = '';
+  const line = (text, cls) => { const p = document.createElement('p'); p.className = cls || 'muted small'; p.textContent = text; box.appendChild(p); };
+  const btn = (text, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls || 'btn btn-ghost full'; b.textContent = text; b.onclick = fn; box.appendChild(b); };
+  if (!cloudUser) {
+    line('You are not signed in. Sign in to save your courses and notes to your account.');
+    btn('Sign in', () => { closeModal('settingsModal'); openGate('signin'); }, 'btn btn-primary full');
+    return;
+  }
+  line((cloudUser.name || 'Student') + (cloudUser.regNo ? ' · ' + cloudUser.regNo : ''), 'strong');
+  line(cloudUser.email);
+  line('Your courses and notes are saved to your account.');
+  btn('Change level and courses', () => { closeModal('settingsModal'); openGate('level'); });
+  btn('Sign out', accountSignOut);
 }
 
 function idbDel(key) {
@@ -442,7 +612,7 @@ function scoreToGP(score) {
 
 function calcCgpa() {
   let totalUnits = 0, totalWgp = 0, totalMins = 0;
-  COURSES.forEach(c => {
+  myCourses().forEach(c => {
     const p = state.progress[c.code];
     if (!p) return;
     totalMins += p.minutes || 0;
@@ -603,7 +773,7 @@ function updateDashboard() {
   document.getElementById('dashClass').textContent = getDegreeClass(cgpa, totalUnits);
   document.getElementById('dashWeek').textContent = state.activeWeek;
   document.getElementById('dashNoteCount').textContent = state.notes.length;
-  document.getElementById('dashCourseCount').textContent = COURSES.length;
+  document.getElementById('dashCourseCount').textContent = myCourses().length;
   const pct = Math.min(100, Math.round((cgpa / 3.5) * 100));
   document.getElementById('dashTargetPct').textContent = pct + '%';
   document.getElementById('dashProgressFill').style.width = pct + '%';
@@ -664,7 +834,7 @@ function setLevelFilter(lvl, el) {
 
 function renderCourses() {
   const q = (document.getElementById('courseSearch').value || '').toLowerCase();
-  const list = COURSES.filter(c => {
+  const list = myCourses().filter(c => {
     if (!(c.code.toLowerCase().includes(q) || c.title.toLowerCase().includes(q))) return false;
     if (currentFilter === 'ALL') return true;
     if (currentFilter === 'CO') return isCarryover(c.code);
@@ -1003,44 +1173,6 @@ function deleteSlot(id) {
 }
 
 /* ---------- AI Note Studio ---------- */
-async function generateAiNote() {
-  const code = document.getElementById('aiCourseSelect').value;
-  const topic = document.getElementById('aiTopicInput').value.trim();
-  const style = document.getElementById('aiStyleSelect').value;
-  if (!topic) return flash('Enter a topic first.');
-  const btn = document.getElementById('btnGenerateNote');
-  const original = btn.innerHTML;
-  btn.textContent = 'Generating...';
-  btn.disabled = true;
-  try {
-    const c = findCourse(code);
-    const prompt = `Write a ${style} university study note for course ${code} ${c ? '"' + c.title + '"' : ''} on the topic: "${topic}". Use clear headings and bullet points.`;
-    const text = await callGemini(prompt, false);
-    document.getElementById('aiOutputText').value = text;
-    document.getElementById('aiOutputCard').style.display = 'block';
-    notifyIfAway('Your note is ready', 'Open PulseGPA to read it.');
-  } catch (err) {
-    flash(aiError(err));
-  } finally {
-    btn.innerHTML = original;
-    btn.disabled = false;
-  }
-}
-function copyAiDraft() {
-  navigator.clipboard.writeText(document.getElementById('aiOutputText').value);
-  flash('Copied!');
-}
-function saveAiNoteToNotebook() {
-  const code = document.getElementById('aiCourseSelect').value;
-  const topic = document.getElementById('aiTopicInput').value.trim() || 'Untitled Note';
-  const body = document.getElementById('aiOutputText').value.trim();
-  if (!body) return;
-  state.notes.unshift({ id: Date.now(), code, topic, body, date: new Date().toLocaleDateString() });
-  saveState(); updateDashboard();
-  flash('Saved to Notebook!');
-  switchTab('notebook');
-}
-
 /* ---------- notebook ---------- */
 /* In-page text dialog. Browser prompt() is blocked inside a published artifact (it returns null). */
 function askText(label, multiline) {
@@ -1083,23 +1215,6 @@ async function openManualNoteModal() {
   const body = (await askText('Write your note', true)) || '';
   state.notes.unshift({ id: Date.now(), code: 'GENERAL', topic, body, date: new Date().toLocaleDateString() });
   saveState(); renderNotebook(); updateDashboard();
-}
-function renderNotebook() {
-  const q = (document.getElementById('noteSearch').value || '').toLowerCase();
-  const list = state.notes.filter(n => n.topic.toLowerCase().includes(q) || n.body.toLowerCase().includes(q) || n.code.toLowerCase().includes(q));
-  document.getElementById('notebookList').innerHTML = list.length ? list.map(n => `
-    <div class="glass">
-      <div class="row-between">
-        <span class="badge badge-green">${esc(n.code)}</span>
-        <small class="muted">${esc(n.date)}</small>
-      </div>
-      <div class="course-title" style="margin-top:6px;">${esc(n.title || n.topic)}</div>
-      ${n.sections ? `<div>${n.sections.map(sec => `<h4 class="note-h">${esc(sec.heading)}</h4><ul class="note-ul">${sec.points.map(pt => `<li>${esc(pt)}</li>`).join('')}</ul>`).join('')}</div>` : `<p class="muted small" style="white-space:pre-wrap;max-height:110px;overflow:hidden;">${esc(n.body)}</p>`}
-      <div class="btn-row">
-        <button class="btn btn-ghost btn-sm" onclick="copyNote(${n.id})">Copy</button>
-        <button class="btn btn-danger btn-sm" onclick="deleteNote(${n.id})">Delete</button>
-      </div>
-    </div>`).join('') : '<div class="glass muted">No saved notes yet. Generate one in Note Studio!</div>';
 }
 function copyNote(id) {
   const n = state.notes.find(x => x.id === id);
@@ -1170,7 +1285,7 @@ function checkGpaProgress() {
 }
 function openGpaCoach() {
   const { cgpa } = calcCgpa();
-  const weak = COURSES.map(c => ({ code: c.code, score: getCourseScore(state.progress[c.code]) }))
+  const weak = myCourses().map(c => ({ code: c.code, score: getCourseScore(state.progress[c.code]) }))
     .filter(x => x.score !== null && x.score < 60)
     .sort((a, b) => a.score - b.score)
     .slice(0, 3);
@@ -1253,7 +1368,7 @@ function closeModal(id) {
 
 /* ---------- selects & boot ---------- */
 function populateSelects() {
-  const opts = COURSES.map(c => `<option value="${c.code}">${c.code} — ${esc(c.title)}</option>`).join('');
+  const opts = myCourses().map(c => `<option value="${c.code}">${c.code} — ${esc(c.title)}</option>`).join('');
   document.getElementById('aiCourseSelect').innerHTML = opts;
   document.getElementById('timerCourseSelect').innerHTML = opts;
   document.getElementById('slotCourse').innerHTML = opts;
@@ -1261,7 +1376,7 @@ function populateSelects() {
   document.getElementById('activeWeekSelect').innerHTML = Array.from({ length: 14 }, (_, i) =>
     `<option value="${i + 1}" ${state.activeWeek === i + 1 ? 'selected' : ''}>Week ${i + 1}</option>`
   ).join('');
-  document.getElementById('timerCourseSelect').value = state.timer.code || COURSES[0].code;
+  document.getElementById('timerCourseSelect').value = state.timer.code || (myCourses()[0] || COURSES[0]).code;
 }
 
 populateSelects();
@@ -1338,7 +1453,7 @@ function setNavBadge(tab, val, dot) {
   el.textContent = dot ? '' : val;
 }
 function updateNavBadges() {
-  const carry = COURSES.filter(c => isCarryover(c.code)).length;
+  const carry = myCourses().filter(c => isCarryover(c.code)).length;
   setNavBadge('courses', carry > 0 ? carry : null);
   setNavBadge('timer', state.timer.running ? true : null, true);
 }
@@ -1369,8 +1484,8 @@ function syncTopicFromNote() {
 function populateClassroom() {
   const cc = document.getElementById('clsCourse');
   if (!cc) return;
-  if (!state.cls.code || !findCourse(state.cls.code)) state.cls.code = state.timer.code || COURSES[0].code;
-  cc.innerHTML = COURSES.map(c => `<option value="${c.code}">${c.code} · ${esc(c.title)}</option>`).join('');
+  if (!state.cls.code || !findCourse(state.cls.code)) state.cls.code = state.timer.code || (myCourses()[0] || COURSES[0]).code;
+  cc.innerHTML = myCourses().map(c => `<option value="${c.code}">${c.code} · ${esc(c.title)}</option>`).join('');
   cc.value = state.cls.code;
   const sel = document.getElementById('clsTopicSelect');
   sel.innerHTML = clsTopicList(state.cls.code).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
@@ -1595,6 +1710,170 @@ document.addEventListener('contextmenu', e => {
 
 
 /* ---------- Topic -> AI notes -> Notebook ---------- */
+/* ---------- notes: full study notes, saved automatically under their course ---------- */
+const NOTE_STYLES = {
+  standard: 'Write a complete, well-structured explanation that a student can study from alone.',
+  simple: 'Explain in plain, everyday language, as to a first-year student, and give a simple analogy for each subtopic.',
+  summary: 'Keep each explanation concise, but still define every term and state the key reasoning.',
+  qa: 'Write each subtopic as a clear explanation, and make its example a likely exam question with a full model answer.'
+};
+const NOTE_DETAIL = {
+  standard: 'Use 5 to 7 sections. Each section has 2 to 4 subtopics.',
+  indepth: 'Use 7 to 9 sections. Each section has 3 to 5 subtopics.'
+};
+function noteDetailNow() { return NOTE_DETAIL[prefsNow().noteDetail] ? prefsNow().noteDetail : 'standard'; }
+
+async function buildNote(code, topic, style) {
+  const course = findCourse(code);
+  const label = course ? `${course.code} "${course.title}" (${course.level} Level, B.Tech. Cybersecurity, Nigerian university)` : code;
+  const prompt = `You are writing the complete study note a lecturer would give a student. Course: ${label}. Topic: "${topic}".
+${NOTE_STYLES[style] || NOTE_STYLES.standard}
+Requirements:
+- Cover the topic fully. Order the sections from basics to advanced, so each one builds on the last.
+- Each subtopic "explanation" must be 4 to 7 full sentences: what the idea is, how it works, and why it matters. No one-line answers.
+- Define every technical term the first time it appears.
+- Each subtopic gives 3 to 5 "keyPoints" (short, specific statements) and one concrete "example" (a scenario, a worked calculation or a short illustration).
+- "keyTerms": at least 6 important terms, each with a plain meaning.
+- "reviewQuestions": 5 questions a student can answer from this note.
+${NOTE_DETAIL[noteDetailNow()]}
+Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
+Plain English. No markdown symbols, no references, no URLs.`;
+  const data = await callGemini(prompt, true);
+  return sanitizeNote(data, topic);
+}
+function sanitizeNote(data, topic) {
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const arr = v => (Array.isArray(v) ? v : []);
+  const sections = arr(data && data.sections).filter(s => s && s.heading).slice(0, 10).map(s => ({
+    heading: str(s.heading, 160),
+    explanation: str(s.explanation, 2000),
+    subtopics: arr(s.subtopics).filter(t => t && t.heading).slice(0, 8).map(t => ({
+      heading: str(t.heading, 160),
+      explanation: str(t.explanation, 2500),
+      keyPoints: arr(t.keyPoints).map(k => str(k, 400)).filter(Boolean).slice(0, 8),
+      example: str(t.example, 1200)
+    }))
+  })).filter(s => s.subtopics.length || s.explanation);
+  if (!sections.length) throw new Error('invalid_json');
+  const keyTerms = arr(data.keyTerms).filter(k => k && k.term).slice(0, 20).map(k => ({ term: str(k.term, 120), meaning: str(k.meaning, 500) }));
+  const reviewQuestions = arr(data.reviewQuestions).map(q => str(q, 300)).filter(Boolean).slice(0, 12);
+  return { title: str(data.title, 160) || topic, overview: str(data.overview, 1500), sections, keyTerms, reviewQuestions };
+}
+function noteToText(n) {
+  const out = [n.title || n.topic];
+  if (n.overview) out.push('', n.overview);
+  (n.sections || []).forEach((sec, i) => {
+    out.push('', (i + 1) + '. ' + sec.heading);
+    if (sec.explanation) out.push(sec.explanation);
+    (sec.points || []).forEach(p => out.push('- ' + p));
+    (sec.subtopics || []).forEach(t => {
+      out.push('', t.heading);
+      if (t.explanation) out.push(t.explanation);
+      (t.keyPoints || []).forEach(k => out.push('- ' + k));
+      if (t.example) out.push('Example: ' + t.example);
+    });
+  });
+  if (n.keyTerms && n.keyTerms.length) { out.push('', 'Key terms'); n.keyTerms.forEach(k => out.push(k.term + ': ' + k.meaning)); }
+  if (n.reviewQuestions && n.reviewQuestions.length) { out.push('', 'Questions to test yourself'); n.reviewQuestions.forEach((q, i) => out.push((i + 1) + '. ' + q)); }
+  return out.join('\n');
+}
+/* Every generated note is saved at once, with its course, topic and the time it was saved. */
+function saveNote(code, topic, note) {
+  const now = Date.now();
+  const n = Object.assign({ id: now, code, topic, savedAt: now, date: new Date(now).toLocaleDateString('en-GB') }, note);
+  n.body = noteToText(n);
+  state.notes.unshift(n);
+  saveState();
+  return n;
+}
+function noteTime(n) {
+  return new Date(n.savedAt || n.id).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+function noteHtml(n) {
+  const parts = [];
+  if (n.overview) parts.push(`<p class="note-p note-lead">${esc(n.overview)}</p>`);
+  (n.sections || []).forEach((sec, i) => {
+    parts.push(`<h3 class="note-h2">${i + 1}. ${esc(sec.heading)}</h3>`);
+    if (sec.explanation) parts.push(`<p class="note-p">${esc(sec.explanation)}</p>`);
+    if (sec.points && sec.points.length) parts.push(`<ul class="note-ul">${sec.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`);
+    (sec.subtopics || []).forEach(t => {
+      parts.push(`<h4 class="note-h">${esc(t.heading)}</h4>`);
+      if (t.explanation) parts.push(`<p class="note-p">${esc(t.explanation)}</p>`);
+      if (t.keyPoints && t.keyPoints.length) parts.push(`<ul class="note-ul">${t.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>`);
+      if (t.example) parts.push(`<div class="note-example"><strong>Example.</strong> ${esc(t.example)}</div>`);
+    });
+  });
+  if (n.keyTerms && n.keyTerms.length) parts.push(`<h3 class="note-h2">Key terms</h3><dl class="note-terms">${n.keyTerms.map(k => `<dt>${esc(k.term)}</dt><dd>${esc(k.meaning)}</dd>`).join('')}</dl>`);
+  if (n.reviewQuestions && n.reviewQuestions.length) parts.push(`<h3 class="note-h2">Questions to test yourself</h3><ol class="note-ol">${n.reviewQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ol>`);
+  if (!parts.length) parts.push(`<p class="note-p" style="white-space:pre-wrap">${esc(n.body || '')}</p>`);
+  return parts.join('');
+}
+function askAboutNote(id) {
+  const n = state.notes.find(x => x.id === id);
+  if (!n || !findCourse(n.code)) return flash('Open a course note to ask about it.');
+  setCurrentTopic(n.code, n.topic);
+  switchTab('classroom');
+}
+
+async function generateAiNote() {
+  const code = document.getElementById('aiCourseSelect').value;
+  const topic = document.getElementById('aiTopicInput').value.trim();
+  const style = document.getElementById('aiStyleSelect').value;
+  if (!topic) return flash('Enter a topic first.');
+  const btn = document.getElementById('btnGenerateNote');
+  const original = btn.innerHTML;
+  btn.textContent = 'Writing your note…';
+  btn.disabled = true;
+  try {
+    const note = await buildNote(code, topic, style);
+    const saved = saveNote(code, topic, note);
+    setCurrentTopic(code, topic);
+    document.getElementById('aiOutputBody').innerHTML = noteHtml(saved);
+    document.getElementById('aiOutputCard').style.display = 'block';
+    updateDashboard();
+    flash('Saved to ' + code + ' in your Notebook');
+    notifyIfAway('Your note is ready', topic);
+  } catch (err) {
+    flash(aiError(err));
+  } finally {
+    btn.innerHTML = original;
+    btn.disabled = false;
+  }
+}
+function copyAiDraft() {
+  const text = document.getElementById('aiOutputBody').innerText;
+  navigator.clipboard.writeText(text);
+  flash('Copied!');
+}
+
+function renderNotebook() {
+  const q = (document.getElementById('noteSearch').value || '').toLowerCase();
+  const list = state.notes.filter(n => [n.topic, n.title, n.body, n.code].some(v => String(v || '').toLowerCase().includes(q)));
+  const el = document.getElementById('notebookList');
+  if (!list.length) {
+    el.innerHTML = '<div class="glass muted">No saved notes yet. Generate one from Classroom or Note Studio and it is saved here automatically.</div>';
+    return;
+  }
+  const groups = new Map();
+  list.forEach(n => { if (!groups.has(n.code)) groups.set(n.code, []); groups.get(n.code).push(n); });
+  el.innerHTML = Array.from(groups.entries()).map(([code, notes]) => {
+    const course = findCourse(code);
+    const head = `<span class="badge badge-green">${esc(code)}</span> <strong>${esc(course ? course.title : 'General notes')}</strong>`;
+    return `<section class="note-group">
+      <div class="note-group-head">${head}<small class="muted">${notes.length} note${notes.length === 1 ? '' : 's'}</small></div>
+      ${notes.map(n => `<details class="glass note-card">
+        <summary><span class="note-topic">${esc(n.topic)}</span><small class="muted">Saved ${esc(noteTime(n))}</small></summary>
+        <div class="note-body">${noteHtml(n)}</div>
+        <div class="btn-row">
+          ${findCourse(n.code) ? `<button class="btn btn-ghost btn-sm" onclick="askAboutNote(${n.id})">Ask about this</button>` : ''}
+          <button class="btn btn-ghost btn-sm" onclick="copyNote(${n.id})">Copy</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteNote(${n.id})">Delete</button>
+        </div>
+      </details>`).join('')}
+    </section>`;
+  }).join('');
+}
+
 async function generateTopicNotes() {
   const code = state.cls.code;
   const course = findCourse(code);
@@ -1603,21 +1882,10 @@ async function generateTopicNotes() {
   const btn = document.getElementById('btnClsNotes');
   btn.disabled = true; btn.textContent = 'Writing…';
   try {
-    const prompt = `Write study notes for the university course ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity) on the topic "${topic}". Break the topic into its key subtopics. Use clear, accurate, exam-ready language. Return only JSON in exactly this shape: {"title": string, "sections": [{"heading": string, "points": [string, string, ...]}]}. ${{brief: 'Use 3 to 4 sections, each with 2 to 3 short points.', standard: 'Use 4 to 6 sections, each with 3 to 5 short points.', indepth: 'Use 6 to 8 sections, each with 4 to 6 points, with a worked example where useful.'}[prefsNow().noteDetail] || 'Use 4 to 6 sections, each with 3 to 5 short points.'} Headings must name specific subtopics. No markdown and no references.`;
-    const data = await callGemini(prompt, true);
-    const sections = (data && Array.isArray(data.sections) ? data.sections : [])
-      .filter(sec => sec && typeof sec.heading === 'string' && Array.isArray(sec.points) && sec.points.length)
-      .slice(0, 8)
-      .map(sec => ({
-        heading: String(sec.heading).slice(0, 120),
-        points: sec.points.map(pt => String(pt).slice(0, 400)).slice(0, 8)
-      }));
-    if (!sections.length) throw new Error('invalid_json');
-    const title = String((data && data.title) || topic).slice(0, 140);
-    const body = title + '\n\n' + sections.map(sec => sec.heading + '\n' + sec.points.map(pt => '- ' + pt).join('\n')).join('\n\n');
-    state.notes.unshift({ id: Date.now(), code, topic, title, body, sections, date: new Date().toLocaleDateString() });
-    saveState(); updateDashboard();
-    flash('Notes are ready');
+    const note = await buildNote(code, topic, 'standard');
+    saveNote(code, topic, note);
+    updateDashboard();
+    flash('Notes saved under ' + code);
     notifyIfAway('Your notes are ready', topic);
     switchTab('notebook');
     window.scrollTo({ top: 0, behavior: 'smooth' });

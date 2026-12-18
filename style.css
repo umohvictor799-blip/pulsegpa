@@ -492,3 +492,47 @@ a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label {
 .account-box { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .account-form { display: flex; flex-direction: column; gap: 8px; }
 .account-form input { width: 100%; }
+
+/* ---------- sign-in and registration ---------- */
+.auth-gate { position: fixed; inset: 0; z-index: 400; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); background: var(--bg); }
+.auth-card { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: 10px; padding: 22px 20px; border-radius: 22px; background: rgba(20,20,30,.92); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 24px 60px rgba(0,0,0,.5); margin: auto 0; }
+.auth-card h2 { font-size: 22px; margin: 4px 0 2px; }
+.auth-card input { width: 100%; box-sizing: border-box; }
+.gate-brand { font-size: 20px; font-weight: 800; margin: 0; }
+.gate-brand span { color: var(--crimson); }
+.gate-step { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--crimson); margin: 0; font-weight: 700; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.05); }
+.seg button { padding: 9px; border: 0; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
+.seg button.on { background: var(--crimson); color: #fff; }
+.gsi-slot { display: flex; justify-content: center; min-height: 0; }
+.level-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.level-btn { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 16px; border-radius: 16px; border: 1px solid var(--border); background: rgba(255,255,255,.04); color: var(--text); cursor: pointer; text-align: left; }
+.level-btn strong { font-size: 17px; }
+.level-btn small { color: var(--muted); }
+.pick-head { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; margin-top: 6px; }
+.pick-list { display: flex; flex-direction: column; gap: 6px; }
+.pick { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,.03); cursor: pointer; }
+.pick input { margin-top: 3px; width: 17px; height: 17px; flex: 0 0 auto; accent-color: var(--crimson); }
+.pick span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.pick small { color: var(--muted); font-size: 12px; }
+
+/* ---------- notes ---------- */
+.note-body { font-size: 14px; line-height: 1.6; }
+.note-group { margin-bottom: 18px; }
+.note-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 2px 8px; flex-wrap: wrap; }
+.note-card { padding: 0; overflow: hidden; }
+.note-card summary { list-style: none; display: flex; flex-direction: column; gap: 3px; padding: 14px 16px; cursor: pointer; }
+.note-card summary::-webkit-details-marker { display: none; }
+.note-topic { font-weight: 700; font-size: 15px; }
+.note-card[open] summary { border-bottom: 1px solid var(--border); }
+.note-card .note-body { padding: 14px 16px 6px; }
+.note-card .btn-row { padding: 0 16px 16px; }
+.note-h2 { font-size: 16px; margin: 18px 0 6px; color: var(--text); }
+.note-h { font-size: 14.5px; margin: 14px 0 4px; color: var(--crimson); }
+.note-p { margin: 0 0 8px; color: var(--text); }
+.note-lead { font-size: 14.5px; color: var(--muted); }
+.note-example { margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: rgba(79,184,168,.08); border-left: 3px solid var(--crimson); }
+.note-terms { margin: 4px 0 8px; }
+.note-terms dt { font-weight: 700; margin-top: 6px; }
+.note-terms dd { margin: 0 0 4px 0; color: var(--muted); }
+.note-ol { padding-left: 20px; margin: 0 0 8px; }

@@ -39,7 +39,7 @@ async function geminiOnce(model, prompt, key) {
   return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 16000, temperature: 0.4 } }),
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
 }

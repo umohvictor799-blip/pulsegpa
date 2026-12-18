@@ -149,13 +149,13 @@
 
       <div class="glass form-card" id="aiOutputCard" style="display:none;">
         <div class="row-between">
-          <span class="badge badge-green">GENERATED NOTE</span>
+          <span class="badge badge-green">SAVED TO NOTEBOOK</span>
           <div class="btn-row">
             <button class="btn btn-ghost btn-sm" onclick="copyAiDraft()">Copy</button>
-            <button class="btn btn-primary btn-sm" onclick="saveAiNoteToNotebook()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>Save to Notebook</span></button>
+            <button class="btn btn-primary btn-sm" onclick="switchTab('notebook')"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg><span>Open Notebook</span></button>
           </div>
         </div>
-        <textarea id="aiOutputText" rows="12" placeholder="Your generated note will appear here..."></textarea>
+        <div id="aiOutputBody" class="note-body"></div>
       </div>
     </section>
 
@@ -298,9 +298,8 @@
 
         <label class="field-label" style="margin-top:12px;">Generated note detail</label>
         <select id="setNoteDetail">
-          <option value="brief">Brief (3 to 4 sections)</option>
-          <option value="standard">Standard (4 to 6 sections)</option>
-          <option value="indepth">In-depth (6 to 8 sections)</option>
+          <option value="standard">Full (5 to 7 sections)</option>
+          <option value="indepth">Extended (7 to 9 sections)</option>
         </select>
 
         <label class="field-label" style="margin-top:16px;">Alerts when the app is in the background</label>

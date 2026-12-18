@@ -1,3 +1,11 @@
 {
-  "framework": null
+  "framework": null,
+  "functions": {
+    "api/ai.js": {
+      "maxDuration": 60
+    },
+    "api/account.js": {
+      "maxDuration": 30
+    }
+  }
 }

@@ -1,5 +1,6 @@
-// Accounts and cloud saving: email + password, optional Google sign-in, one saved copy of each user's data.
+// Accounts and cloud saving. Sign-up needs a name, a Gmail address, a school registration number and a password.
 // Passwords are hashed with scrypt. Sessions are random tokens stored only as SHA-256 hashes.
+// Each user has one saved copy of their data (courses, notes, progress) in Neon Postgres.
 const crypto = require('crypto');
 const { Pool } = require('pg');
 
@@ -33,19 +34,20 @@ function readCookie(req) {
   const hit = raw.split(';').map(p => p.trim()).find(p => p.startsWith(COOKIE + '='));
   return hit ? decodeURIComponent(hit.slice(COOKIE.length + 1)) : null;
 }
-function setSession(res, token, expires) {
-  const parts = [COOKIE + '=' + encodeURIComponent(token), 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=' + (SESSION_DAYS * 86400)];
-  res.setHeader('Set-Cookie', parts.join('; '));
+function setSession(res, token) {
+  res.setHeader('Set-Cookie', [COOKIE + '=' + encodeURIComponent(token), 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax', 'Max-Age=' + (SESSION_DAYS * 86400)].join('; '));
 }
 function clearSession(res) {
   res.setHeader('Set-Cookie', COOKIE + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
 }
 
+const publicUser = u => ({ email: u.email, name: u.name || '', regNo: u.reg_no || '' });
+
 async function currentUser(req) {
   const token = readCookie(req);
   if (!token) return null;
   const r = await db().query(
-    'SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()',
+    'SELECT u.id, u.email, u.name, u.reg_no FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()',
     [sha(token)]
   );
   return r.rows[0] || null;
@@ -59,7 +61,10 @@ async function startSession(res, userId) {
   setSession(res, token);
 }
 
-const validEmail = e => typeof e === 'string' && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const validGmail = e => typeof e === 'string' && e.length <= 200 && /^[a-z0-9._%+-]+@gmail\.com$/.test(e);
+const validRegNo = r => typeof r === 'string' && /^[A-Z0-9\/\-.]{4,30}$/.test(r);
+const cleanName = n => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+const cleanReg = r => String(r || '').trim().toUpperCase();
 
 module.exports = async (req, res) => {
   const origin = req.headers.origin || '';
@@ -75,32 +80,37 @@ module.exports = async (req, res) => {
     if (action === 'me') {
       const u = await currentUser(req);
       if (!u) return res.status(401).json({ error: 'signed_out' });
-      return res.status(200).json({ user: { email: u.email, name: u.name || '' } });
+      return res.status(200).json({ user: publicUser(u) });
     }
 
     if (action === 'register' && req.method === 'POST') {
+      const name = cleanName(body.name);
       const email = String(body.email || '').trim().toLowerCase();
+      const regNo = cleanReg(body.regNo);
       const password = String(body.password || '');
-      if (!validEmail(email)) return res.status(400).json({ error: 'email' });
+      if (name.length < 2) return res.status(400).json({ error: 'name' });
+      if (!validGmail(email)) return res.status(400).json({ error: 'gmail' });
+      if (!validRegNo(regNo)) return res.status(400).json({ error: 'regno' });
       if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'password' });
-      const exists = await db().query('SELECT id FROM users WHERE email = $1', [email]);
-      if (exists.rows.length) return res.status(409).json({ error: 'exists' });
+      const taken = await db().query('SELECT email, reg_no FROM users WHERE email = $1 OR reg_no = $2', [email, regNo]);
+      if (taken.rows.some(r => r.email === email)) return res.status(409).json({ error: 'exists' });
+      if (taken.rows.length) return res.status(409).json({ error: 'regno_taken' });
       const r = await db().query(
-        'INSERT INTO users (email, pass_hash, name) VALUES ($1, $2, $3) RETURNING id, email, name',
-        [email, hashPassword(password), String(body.name || '').slice(0, 80)]
+        'INSERT INTO users (email, pass_hash, name, reg_no) VALUES ($1, $2, $3, $4) RETURNING id, email, name, reg_no',
+        [email, hashPassword(password), name, regNo]
       );
       await startSession(res, r.rows[0].id);
-      return res.status(201).json({ user: { email, name: r.rows[0].name || '' } });
+      return res.status(201).json({ user: publicUser(r.rows[0]) });
     }
 
     if (action === 'login' && req.method === 'POST') {
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const r = await db().query('SELECT id, email, name, pass_hash FROM users WHERE email = $1', [email]);
+      const r = await db().query('SELECT id, email, name, reg_no, pass_hash FROM users WHERE email = $1', [email]);
       const u = r.rows[0];
       if (!u || !checkPassword(password, u.pass_hash)) return res.status(401).json({ error: 'credentials' });
       await startSession(res, u.id);
-      return res.status(200).json({ user: { email: u.email, name: u.name || '' } });
+      return res.status(200).json({ user: publicUser(u) });
     }
 
     if (action === 'google' && req.method === 'POST') {
@@ -110,18 +120,35 @@ module.exports = async (req, res) => {
       if (!idToken) return res.status(400).json({ error: 'credential' });
       const info = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(idToken))
         .then(r => (r.ok ? r.json() : null)).catch(() => null);
-      if (!info || info.aud !== clientId || info.email_verified !== 'true' && info.email_verified !== true) {
-        return res.status(401).json({ error: 'google' });
-      }
+      const verified = info && (info.email_verified === 'true' || info.email_verified === true);
+      if (!info || info.aud !== clientId || !verified) return res.status(401).json({ error: 'google' });
       const email = String(info.email).toLowerCase();
       const r = await db().query(
         `INSERT INTO users (email, google_sub, name) VALUES ($1, $2, $3)
          ON CONFLICT (email) DO UPDATE SET google_sub = EXCLUDED.google_sub
-         RETURNING id, email, name`,
-        [email, String(info.sub), String(info.name || '').slice(0, 80)]
+         RETURNING id, email, name, reg_no`,
+        [email, String(info.sub), cleanName(info.name)]
       );
       await startSession(res, r.rows[0].id);
-      return res.status(200).json({ user: { email, name: r.rows[0].name || '' } });
+      return res.status(200).json({ user: publicUser(r.rows[0]) });
+    }
+
+    if (action === 'profile' && req.method === 'POST') {
+      // Used once by Google sign-ins, which do not yet have a name and registration number on the account.
+      const u = await currentUser(req);
+      if (!u) return res.status(401).json({ error: 'signed_out' });
+      if (u.reg_no) return res.status(409).json({ error: 'regno_set' });
+      const name = cleanName(body.name);
+      const regNo = cleanReg(body.regNo);
+      if (name.length < 2) return res.status(400).json({ error: 'name' });
+      if (!validRegNo(regNo)) return res.status(400).json({ error: 'regno' });
+      try {
+        const r = await db().query('UPDATE users SET name = $2, reg_no = $3 WHERE id = $1 RETURNING id, email, name, reg_no', [u.id, name, regNo]);
+        return res.status(200).json({ user: publicUser(r.rows[0]) });
+      } catch (e) {
+        if (e && e.code === '23505') return res.status(409).json({ error: 'regno_taken' });
+        throw e;
+      }
     }
 
     if (action === 'logout' && req.method === 'POST') {
