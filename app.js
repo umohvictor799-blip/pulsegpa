@@ -4,6 +4,15 @@
    ============================================================ */
 
 const AI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+/* Inline icons, used in place of emoji */
+const ICON = {
+  spark: '<polyline points="12 3 13.9 8.8 19.7 10.7 13.9 12.6 12 18.4 10.1 12.6 4.3 10.7 10.1 8.8 12 3"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'
+};
+function svgIcon(inner) {
+  return `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+}
 
 function c(code, title, level, sem, units) { return { code, title, level, sem, units }; }
 
@@ -626,7 +635,7 @@ function renderCourseModal(code) {
         <strong>Attendance & Study (20%)</strong>
         <div class="muted small">Days attended: ${p.attDates.length} • Study time: ${p.minutes} min</div>
       </div>
-      <button class="btn btn-primary btn-sm" ${checkedToday ? 'disabled' : ''} onclick="checkInAttendance('${code}')">${checkedToday ? 'Present today ✓' : '+ Check In'}</button>
+      <button class="btn btn-primary btn-sm" ${checkedToday ? 'disabled' : ''} onclick="checkInAttendance('${code}')">${checkedToday ? svgIcon(ICON.check) + ' Present today' : svgIcon(ICON.plus) + ' Check In'}</button>
     </div>
   </div>`;
 
@@ -638,7 +647,7 @@ function renderCourseModal(code) {
       <input id="newTopic_${code}" type="text" placeholder="Add a topic" style="flex:1;" />
       <button class="btn btn-ghost btn-sm" onclick="addTopic('${code}')">Add</button>
     </div>
-    <button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="genTopics('${code}')">✨ Generate topics</button>
+    <button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="genTopics('${code}')">${svgIcon(ICON.spark)} Generate topics</button>
   </div>`;
 
   /* 3. Lessons */
@@ -671,7 +680,7 @@ function renderCourseModal(code) {
       </div>
       ${t.fb ? `<p class="muted small" style="margin-top:6px;">${esc(t.fb)}</p>` : ''}
     </div>`).join('') : '<p class="muted small">No theory questions yet.</p>'}
-    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','theory')">✨ ${theoryItems.length ? 'New' : 'Generate'} theory questions</button>
+    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','theory')">${svgIcon(ICON.spark)} ${theoryItems.length ? 'New' : 'Generate'} theory questions</button>
   </div>`;
 
   /* 5. Objective exam (MCQ only) */
@@ -687,7 +696,7 @@ function renderCourseModal(code) {
         return `<button class="btn btn-ghost btn-sm full" style="text-align:left;margin-top:6px;${on ? 'background:rgba(47,143,131,.35);border-color:#2f8f83;' : ''}" onclick="selectOpt('${code}',${i},'${L}')">${L}. ${esc(o)}</button>`;
       }).join('')}
     </div>`).join('') + `<button class="btn btn-primary full" style="margin-top:12px;" onclick="submitExam('${code}')">Submit exam</button>` : '<p class="muted small">No objective questions yet.</p>'}
-    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','mcq')">✨ ${mcq.length ? 'New' : 'Generate'} objective questions</button>
+    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','mcq')">${svgIcon(ICON.spark)} ${mcq.length ? 'New' : 'Generate'} objective questions</button>
     ${p.examLast ? `<details style="margin-top:10px;"><summary class="small">Last exam: ${p.examLast.pct}% — review</summary>${p.examLast.detail.map(d => `<div class="small" style="margin-top:6px;">${esc(d.q)}<br><span class="${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}</details>` : ''}
   </div>`;
 
@@ -1322,7 +1331,7 @@ if (navigator.storage && navigator.storage.persist) {
 if (!sessionStorage.getItem('pulsegpa_reminded') && Object.keys(state.progress).length + state.notes.length > 0 &&
     (!state.lastBackup || Date.now() - state.lastBackup > 7 * 864e5)) {
   sessionStorage.setItem('pulsegpa_reminded', '1');
-  setTimeout(() => flash('Tip: back up your data in Settings (⚙)'), 1500);
+  setTimeout(() => flash('Tip: back up your data in Settings'), 1500);
 }
 initCloudSync().catch(() => {});
 
