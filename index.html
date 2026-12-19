@@ -251,18 +251,24 @@
         </select>
 
         <label class="field-label" style="margin-top:16px;">Alerts</label>
+        <p class="muted small">Choose what PulseGPA tells you about. Phone notifications send these to your phone.</p>
         <div class="switch-row"><span>Notes are ready</span><label class="switch"><input id="setNotifyNotes" type="checkbox" /><span class="slider"></span></label></div>
         <div class="switch-row"><span>Theory test is marked</span><label class="switch"><input id="setNotifyMarks" type="checkbox" /><span class="slider"></span></label></div>
         <div class="switch-row"><span>Classroom reply arrives</span><label class="switch"><input id="setNotifyClass" type="checkbox" /><span class="slider"></span></label></div>
 
         <div class="switch-row" style="margin-top:14px;"><span>Phone notifications</span><label class="switch"><input id="setPhoneNotify" type="checkbox" onchange="togglePhoneNotify(this)" /><span class="slider"></span></label></div>
 
-        <label class="field-label" style="margin-top:16px;">Lecture voice speed <span id="setVoiceRateLabel" class="muted small"></span></label>
-        <input id="setVoiceRate" type="range" min="0.7" max="1.3" step="0.05" oninput="document.getElementById('setVoiceRateLabel').textContent = Number(this.value).toFixed(2) + 'x'" />
-        <label class="field-label" style="margin-top:12px;">Lecture voice</label>
-        <select id="setVoiceName"></select>
-        <div class="voice-test"><button class="btn btn-ghost btn-sm" type="button" onclick="testLectureVoice()">Test voice</button><small id="voiceTestResult" class="muted small"></small></div>
+        <div class="set-section">
+          <span class="label">VOICE</span>
+          <p class="muted small">The voice that reads your lectures and notes aloud. Note listening uses the same voice and speed.</p>
+          <label class="field-label">Voice</label>
+          <select id="setVoiceName"></select>
+          <label class="field-label" style="margin-top:12px;">Speed <span id="setVoiceRateLabel" class="muted small"></span></label>
+          <input id="setVoiceRate" type="range" min="0.7" max="1.3" step="0.05" oninput="document.getElementById('setVoiceRateLabel').textContent = Number(this.value).toFixed(2) + 'x'" />
+          <div class="voice-test"><button class="btn btn-ghost btn-sm" type="button" onclick="testLectureVoice()">Play a sample</button><small id="voiceTestResult" class="muted small"></small></div>
+        </div>
         <label class="field-label" style="margin-top:12px;">Text size</label>
+        <p class="muted small">Makes all text in the app larger or normal.</p>
         <select id="setTextSize">
           <option value="normal">Normal</option>
           <option value="large">Large</option>
@@ -271,14 +277,6 @@
         <div class="btn-row" style="margin-top:16px;">
           <button class="btn btn-primary" style="flex:1;" onclick="saveSettings()">Save</button>
         </div>
-        <label class="field-label" style="margin-top:16px;">Encrypted backup</label>
-        <small class="muted">Your data is stored only on this device. Make an encrypted backup and keep it somewhere safe. Without the passphrase it cannot be opened.</small>
-        <input id="backupPass" type="password" placeholder="Passphrase (8+ characters)" autocomplete="new-password" />
-        <div class="btn-row">
-          <button class="btn btn-primary" style="flex:1;" onclick="exportEncryptedBackup()">Save encrypted backup</button>
-          <button class="btn btn-ghost" style="flex:1;" onclick="document.getElementById('restoreFile').click()">Restore backup</button>
-        </div>
-        <input id="restoreFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreEncryptedBackup()" />
         <small class="muted" id="storageStatus"></small>
         <div class="about-card glass">
           <span class="label">ABOUT PULSE GPA</span>

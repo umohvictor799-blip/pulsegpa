@@ -855,3 +855,6 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .pop-list { padding-left: 20px; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }
 .pop-list .g { color: #4ade80; font-weight: 600; }
 .pop-list .r { color: #ff8a95; font-weight: 600; }
+
+.set-section { margin-top: 16px; display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.set-section .label { margin-bottom: 2px; }
