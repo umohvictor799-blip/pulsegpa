@@ -94,6 +94,19 @@ async function ensureRegNo(row) {
   return r.rows[0] || row;
 }
 
+const PUSH_HOSTS = [
+  /^https:\/\/fcm\.googleapis\.com\//, /^https:\/\/updates\.push\.services\.mozilla\.com\//,
+  /^https:\/\/web\.push\.apple\.com\//, /^https:\/\/[a-z0-9-]+\.notify\.windows\.com\//
+];
+// Subscriptions and reminder history. Created on first use.
+let pushReady = null;
+function ensurePush() {
+  if (!pushReady) pushReady = db().query(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id BIGINT NOT NULL, sub JSONB NOT NULL);
+    CREATE TABLE IF NOT EXISTS reminder_log (user_id BIGINT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (user_id, key));`)
+    .catch(err => { pushReady = null; throw err; });
+  return pushReady;
+}
+
 module.exports = async (req, res) => {
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
@@ -182,6 +195,48 @@ module.exports = async (req, res) => {
       if (token) await db().query('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]);
       clearSession(res);
       return res.status(200).json({ ok: true });
+    }
+
+    if (action === 'push') {
+      const u = await currentUser(req);
+      if (!u) return res.status(401).json({ error: 'signed_out' });
+      await ensurePush();
+      if (req.method === 'PUT') {
+        const sub = body.subscription;
+        if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !PUSH_HOSTS.some(rx => rx.test(sub.endpoint))) {
+          return res.status(400).json({ error: 'subscription' });
+        }
+        await db().query(
+          'INSERT INTO push_subs (endpoint, user_id, sub) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, sub = EXCLUDED.sub',
+          [sub.endpoint, u.id, JSON.stringify(sub)]
+        );
+        return res.status(200).json({ ok: true });
+      }
+      if (req.method === 'DELETE') {
+        await db().query('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
+        return res.status(200).json({ ok: true });
+      }
+    }
+
+    if (action === 'push') {
+      const u = await currentUser(req);
+      if (!u) return res.status(401).json({ error: 'signed_out' });
+      await ensurePush();
+      if (req.method === 'PUT') {
+        const sub = body.subscription;
+        if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !PUSH_HOSTS.some(rx => rx.test(sub.endpoint))) {
+          return res.status(400).json({ error: 'subscription' });
+        }
+        await db().query(
+          'INSERT INTO push_subs (endpoint, user_id, sub) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, sub = EXCLUDED.sub',
+          [sub.endpoint, u.id, JSON.stringify(sub)]
+        );
+        return res.status(200).json({ ok: true });
+      }
+      if (req.method === 'DELETE') {
+        await db().query('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
+        return res.status(200).json({ ok: true });
+      }
     }
 
     if (action === 'state') {

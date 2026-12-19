@@ -220,8 +220,10 @@ async function startCloud(user) {
     scheduleDbSave();
   }
   migrateRegistration();
+  if (savedPushSub()) saveSubToServer(savedPushSub());
   renderAccount();
   if (!state.reg.done) openGate('level');
+  else if (!(state.timetable || []).length) { closeGate(); refreshAll(); openGate('schedule'); }
   else { closeGate(); refreshAll(); }
 }
 async function initCloudSync() {
@@ -275,7 +277,7 @@ function openGate(step) {
 function gateRender() {
   const el = document.getElementById('authGate');
   if (!el) return;
-  const map = { signin: gateSigninHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml };
+  const map = { signin: gateSigninHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml, schedule: gateScheduleHtml };
   el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
   if (gate.step === 'signin') loadGoogleSignIn();
   const first = el.querySelector('input, button');
@@ -404,14 +406,11 @@ function gateSave() {
   };
   saveState();
   flushDb();
-  closeGate();
-  refreshAll();
-  flash('Your ' + gate.level + ' Level courses are saved to your account.');
-  if (pushSupported() && !savedPushSub()) {
-    askConfirm('Turn on phone notifications? PulseGPA will tell you when your notes, Classroom replies and marked tests are ready, even when you are in another app.')
-      .then(ok => { if (ok) enableNotifications(); });
-  }
+  gate.sched = gate.sched || { times: ['morning', 'afternoon'], days: [], perDay: 2 };
+  gate.step = 'schedule';
+  gateRender();
 }
+
 async function accountSignOut() {
   if (!(await askConfirm('Sign out of PulseGPA on this device? Your data stays saved to your account.'))) return;
   await apiCall('logout', 'POST');
@@ -790,23 +789,13 @@ function updateNowBanner() {
   const course = findCourse(current.code) || COURSES[0];
   const isNow = hhmm >= current.start && hhmm <= current.end;
   document.getElementById('nowBadge').textContent = isNow ? 'NOW STUDYING' : 'UP NEXT';
-  document.getElementById('nowTimeRange').textContent = `${current.day} • ${current.start}–${current.end}`;
+  document.getElementById('nowTimeRange').textContent = `Week ${Math.min(12, (getCourseProg(course.code).lectureNo || 0) + 1)} • ${current.day} • ${current.start}–${current.end}`;
   document.getElementById('nowCourseTitle').textContent = `${course.code} — ${course.title}`;
-  const topic = current.topic || topicFor(course, state.activeWeek);
+  const topic = current.topic || nextLectureTopic(course.code);
   document.getElementById('nowTopicText').textContent = topic;
   window._bannerSlot = { course, topic };
 }
 
-function startTimerFromBanner() {
-  if (window._bannerSlot) {
-    state.timer.code = window._bannerSlot.course.code;
-    state.timer.topic = window._bannerSlot.topic;
-    saveState();
-    populateSelects();
-  }
-  switchTab('timer');
-  if (!state.timer.running) toggleTimer();
-}
 
 function openAiFromBanner() {
   if (window._bannerSlot) {
@@ -852,7 +841,7 @@ function renderCourses() {
         </div>
       </div>
     </div>`;
-  }).join('') : '<div class="glass muted">No courses match this filter.</div>';
+  }).join('') : `<div class="glass muted">${currentFilter === 'CO' ? 'You have no carryover courses.' : 'No courses match this filter.'}</div>`;
 }
 
 /* ---------- course modal ---------- */
@@ -978,11 +967,11 @@ function checkInAttendance(code) {
   const today = new Date().toDateString();
   if (p.attDates.includes(today)) return flash('Already checked in today');
   p.attDates.push(today);
+  quizState(code).sessionDue = true;
   if (state.lastCheckIn !== today) { state.streak += 1; state.lastCheckIn = today; }
   saveState();
   renderCourseModal(code);
   updateDashboard();
-  startSessionTest(code);
 }
 
 function toggleWeekDone(code, w) {
@@ -1240,6 +1229,7 @@ function renderTimetable() {
       </div>
       <div class="course-title" style="margin-top:6px;">${esc(c.code)} — ${esc(c.title)}</div>
       <div class="muted small">${esc(topic)}</div>
+      <button class="btn btn-primary btn-sm full" style="margin-top:10px;" onclick="startSlot(${s.id})">Join class</button>
     </div>`;
   }).join('') : `<div class="glass muted">No classes scheduled for ${activeDay}. Tap "+ Add Slot" to add one.</div>`;
 }
@@ -1327,42 +1317,238 @@ function formatTime(sec) {
   return `${h}:${m}:${s}`;
 }
 function updateTimerUI() {
+  const island = document.getElementById('island');
+  if (!island) return;
   let elapsed = state.timer.elapsedBefore || 0;
   if (state.timer.running && state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
-  const str = formatTime(elapsed);
-  document.getElementById('timerDisplay').textContent = str;
-  document.getElementById('miniTimerClock').textContent = str;
-  document.getElementById('miniTimerCourse').textContent = state.timer.code || 'Studying';
-  document.getElementById('miniTimerBar').style.display = state.timer.running ? 'flex' : 'none';
-  document.getElementById('btnTimerToggle').innerHTML = state.timer.running
-    ? `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg><span>Pause</span>`
-    : `<svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start</span>`;
+  island.hidden = !state.timer.running;
+  document.getElementById('islandClock').textContent = formatTime(elapsed);
+  document.getElementById('islandCourse').textContent = (state.timer.code || 'Class') + (state.timer.topic ? ' · ' + state.timer.topic : '');
 }
-function toggleTimer() {
-  if (state.timer.running) {
-    state.timer.elapsedBefore += Math.floor((Date.now() - state.timer.startTime) / 1000);
-    state.timer.startTime = null;
-    state.timer.running = false;
-  } else {
-    state.timer.code = document.getElementById('timerCourseSelect').value;
-    state.timer.topic = document.getElementById('timerTopicInput').value.trim();
-    state.timer.startTime = Date.now();
-    state.timer.running = true;
-  }
-  saveState(); updateTimerUI();
-}
+/* Ending a class logs its minutes, moves the course on one lecture, and makes the session test due. */
 function stopAndLogTimer() {
+  if (!state.timer.running) return flash('No class is running');
   let elapsed = state.timer.elapsedBefore || 0;
-  if (state.timer.running && state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
+  if (state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
+  const code = state.timer.code, topic = state.timer.topic;
   const mins = Math.max(0, Math.round(elapsed / 60));
-  if (mins > 0) {
-    getCourseProg(state.timer.code).minutes += mins;
-    flash(`Logged ${mins} min to ${state.timer.code}!`);
+  if (code) {
+    const p = getCourseProg(code);
+    p.minutes += mins;
+    p.lectureNo = (p.lectureNo || 0) + 1;
+    p.lastTopic = topic || p.lastTopic || '';
   }
-  state.timer = { running: false, startTime: null, elapsedBefore: 0, code: state.timer.code, topic: '' };
-  saveState(); updateTimerUI(); updateDashboard();
+  state.timer = { running: false, startTime: null, elapsedBefore: 0, code: '', topic: '' };
+  saveState(); updateTimerUI(); updateDashboard(); renderCourses();
+  closeLecture();
+  flash(`Class ended. ${mins} min logged${code ? ' to ' + code : ''}.`);
+  if (code && findCourse(code)) startSessionTest(code);
+}
+/* Starting a class: check in, start the timer, and the AI lecturer teaches the next topic in the week plan. */
+async function startClass(code, topic) {
+  const c = findCourse(code);
+  if (!c) return;
+  if (testLocked()) return showTestLock();
+  if (state.timer.running) return flash('Finish the class that is running first');
+  const p = getCourseProg(code);
+  const t = topic || nextLectureTopic(code);
+  const lastTopic = p.lastTopic || '';
+  if (!p.attDates.includes(new Date().toDateString())) checkInAttendance(code);
+  state.timer = { running: true, startTime: Date.now(), elapsedBefore: 0, code, topic: t };
+  setCurrentTopic(code, t);
+  saveState(); updateTimerUI(); updateDashboard(); renderCourses();
+  renderLecture(code, t, null, lastTopic);
+  try {
+    const note = await buildNote(code, t, 'standard');
+    saveNote(code, t, note);
+    renderLecture(code, t, note, lastTopic);
+  } catch (err) {
+    renderLecture(code, t, null, lastTopic, aiError(err));
+  }
+}
+/* The next topic in the course's week plan: one lecture per class, in order. */
+function nextLectureTopic(code) {
+  const c = findCourse(code);
+  if (!c) return '';
+  const week = Math.min(12, (getCourseProg(code).lectureNo || 0) + 1);
+  return topicFor(c, week);
 }
 
+/* ---------- AI lecturer: full-screen lecture, read aloud ---------- */
+let lecScript = '', lecChunks = [];
+function openLectureShell() {
+  let el = document.getElementById('lecture');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'lecture'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  return el;
+}
+function closeLecture() {
+  stopSpeaking();
+  const el = document.getElementById('lecture');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+function renderLecture(code, topic, note, lastTopic, error) {
+  const el = openLectureShell();
+  const c = findCourse(code) || { code, title: code };
+  const day = DAYS[(new Date().getDay() + 6) % 7];
+  const week = Math.min(12, (getCourseProg(code).lectureNo || 0) + 1);
+  let body = '<p class="muted small">The lecturer is preparing today\'s lesson…</p>';
+  let outline = '';
+  if (error) body = `<p class="r small">${esc(error)}</p>`;
+  if (note) {
+    outline = note.sections.map((s, i) => `<li><strong>${i + 1}. ${esc(s.heading)}</strong><ul>${(s.subtopics || []).map(t => `<li>${esc(t.heading)}</li>`).join('')}</ul></li>`).join('');
+    body = note.sections.map(s => `<h3>${esc(s.heading)}</h3><p>${esc(s.explanation)}</p>` + (s.subtopics || []).map(t =>
+      `<h4>${esc(t.heading)}</h4><p>${esc(t.explanation)}</p>${t.example ? `<p class="muted small"><strong>Example.</strong> ${esc(t.example)}</p>` : ''}`).join('')).join('');
+    lecScript = lectureScript(code, topic, note);
+  }
+  el.innerHTML = `<div class="test-wrap">
+    <div class="test-head"><span class="badge badge-green">Week ${week} • ${day}</span>
+      <h2>${esc(c.code)} · ${esc(c.title)}</h2>
+      <p class="small"><strong>Today:</strong> ${esc(topic)}</p>
+      <p class="muted small"><strong>Where we stopped:</strong> ${lastTopic ? esc(lastTopic) : 'This is the first lecture of the course.'}</p>
+    </div>
+    ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
+    <div class="test-q"><strong>Lecture</strong>${body}</div>
+    <div class="test-foot btn-row"><button class="btn btn-ghost" id="lecSpeak" type="button" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>Listen</button><button class="btn btn-primary" type="button" onclick="endLecture()">End class</button></div>
+  </div>`;
+}
+function lectureScript(code, topic, note) {
+  const c = findCourse(code) || { title: code };
+  const parts = ['Welcome to ' + c.title + '. Today we cover ' + topic + '.'];
+  note.sections.forEach(s => {
+    parts.push(s.heading + '.', s.explanation);
+    (s.subtopics || []).forEach(t => parts.push(t.heading + '.', t.explanation));
+  });
+  parts.push('That ends today\'s lecture. Your session test is next.');
+  return parts.join(' ');
+}
+function chunkText(text, max) {
+  const out = []; let cur = '';
+  text.split(/(?<=[.!?])\s+/).forEach(sen => {
+    if (cur && (cur + ' ' + sen).length > max) { out.push(cur.trim()); cur = sen; }
+    else cur = cur ? cur + ' ' + sen : sen;
+  });
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function pickVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
+  const prefs = [/Google UK English Female/i, /Google US English/i, /Samantha|Karen|Daniel|Moira/i, /Microsoft (Aria|Jenny|Libby|Sonia)/i, /natural/i];
+  for (const rx of prefs) { const v = vs.find(x => rx.test(x.name)); if (v) return v; }
+  return vs[0] || null;
+}
+function setSpeakLabel(on) { const b = document.getElementById('lecSpeak'); if (b) b.textContent = on ? 'Pause' : 'Listen'; }
+function stopSpeaking() {
+  lecChunks = [];
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  setSpeakLabel(false);
+}
+function lectureSpeak() {
+  if (!('speechSynthesis' in window)) return flash('Listening is not available in this browser.');
+  if (speechSynthesis.speaking) return stopSpeaking();
+  lecChunks = chunkText(lecScript, 180);
+  setSpeakLabel(true);
+  speakNextChunk();
+}
+function speakNextChunk() {
+  if (!lecChunks.length) return setSpeakLabel(false);
+  const u = new SpeechSynthesisUtterance(lecChunks.shift());
+  const v = pickVoice();
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
+  u.rate = 0.92; u.pitch = 1.02;
+  u.onend = speakNextChunk;
+  u.onerror = () => setSpeakLabel(false);
+  speechSynthesis.speak(u);
+}
+function endLecture() {
+  stopAndLogTimer();
+}
+function saveSubToServer(sub) {
+  if (cloudUser && sub && sub.endpoint) apiCall('push', 'PUT', { subscription: sub }).catch(() => {});
+}
+
+function startSlot(id) {
+  const slot = state.timetable.find(x => x.id === id);
+  if (slot) startClass(slot.code, slot.topic || '');
+}
+function startTimerFromBanner() {
+  if (window._bannerSlot) startClass(window._bannerSlot.course.code, window._bannerSlot.topic);
+}
+
+/* Course level filters: only the student's own level and carryovers. */
+function renderLevelFilters() {
+  const el = document.getElementById('levelFilters');
+  if (!el) return;
+  const lvl = (state.reg && state.reg.done && state.reg.level) || '100';
+  if (currentFilter !== 'CO') currentFilter = lvl;
+  el.innerHTML = `<button class="chip ${currentFilter === lvl ? 'active' : ''}" onclick="setLevelFilter('${lvl}', this)">${lvl} Level</button>` +
+    `<button class="chip ${currentFilter === 'CO' ? 'active' : ''}" onclick="setLevelFilter('CO', this)">Carryovers</button>`;
+}
+
+/* Timetable: class blocks, and an arrangement of the registered courses across them. */
+const CLASS_BLOCKS = {
+  morning: ['09:00', '10:00', 'Morning'],
+  afternoon: ['13:00', '14:00', 'Afternoon'],
+  night: ['18:00', '19:00', 'Night']
+};
+function buildTimetable(codes, sched) {
+  const days = DAYS.slice(0, 5).filter(d => !sched.days.length || sched.days.includes(d));
+  const blocks = ['morning', 'afternoon', 'night'].filter(b => sched.times.includes(b)).slice(0, Math.max(1, sched.perDay));
+  const pairs = [];
+  blocks.forEach(b => days.forEach(d => pairs.push({ day: d, block: b })));
+  const slots = codes.slice(0, pairs.length).map((code, i) => ({
+    id: Date.now() + i, day: pairs[i].day, code, title: (findCourse(code) || { title: code }).title,
+    start: CLASS_BLOCKS[pairs[i].block][0], end: CLASS_BLOCKS[pairs[i].block][1], topic: ''
+  }));
+  return { slots, unplaced: codes.length - slots.length };
+}
+function gateScheduleHtml() {
+  const s = gate.sched || (gate.sched = { times: ['morning', 'afternoon'], days: [], perDay: 2 });
+  const timeRow = k => `<label class="pick"><input type="checkbox" value="${k}" ${s.times.includes(k) ? 'checked' : ''} onchange="gateSchedTick(this,'times')" /><span><b>${CLASS_BLOCKS[k][2]}</b><small>${CLASS_BLOCKS[k][0]} – ${CLASS_BLOCKS[k][1]}</small></span></label>`;
+  const dayRow = d => `<label class="pick"><input type="checkbox" value="${d}" ${s.days.includes(d) ? 'checked' : ''} onchange="gateSchedTick(this,'days')" /><span><b>${d}</b></span></label>`;
+  const perDay = n => `<button type="button" class="btn btn-ghost btn-sm" style="flex:1;${s.perDay === n ? 'background:rgba(47,143,131,.35);border-color:#2f8f83;' : ''}" onclick="gateSchedPerDay(${n})">${n}</button>`;
+  return `<p class="gate-step">Your timetable</p>
+    <h2 id="gateTitle">When are your classes?</h2>
+    <p class="muted small">Choose the times that suit you and how many lectures you have a day. If you pick no days, classes run Monday to Friday. The timetable is arranged for you, and you can change it later.</p>
+    <div class="pick-head">Time of day</div><div class="pick-list">${['morning', 'afternoon', 'night'].map(timeRow).join('')}</div>
+    <div class="pick-head">Days (optional)</div><div class="pick-list">${DAYS.slice(0, 5).map(dayRow).join('')}</div>
+    <div class="pick-head">Lectures per day</div><div class="btn-row">${[1, 2, 3].map(perDay).join('')}</div>
+    <p class="gate-msg" id="gMsg"></p>
+    <div class="btn-row">
+      <button class="btn btn-ghost" type="button" onclick="gateSchedLater()">Later</button>
+      <button class="btn btn-primary" type="button" onclick="gateSchedSave()">Build my timetable</button>
+    </div>`;
+}
+function gateSchedTick(el, key) {
+  const set = new Set(gate.sched[key]);
+  if (el.checked) set.add(el.value); else set.delete(el.value);
+  gate.sched[key] = Array.from(set);
+  gateRender();
+}
+function gateSchedPerDay(n) { gate.sched.perDay = n; gateRender(); }
+function gateSchedLater() { closeGate(); refreshAll(); }
+function gateSchedSave() {
+  const sc = gate.sched || {};
+  if (!sc.times || !sc.times.length) return gateMsg('Choose at least one time of day.');
+  const codes = (state.reg && state.reg.courses) || [];
+  const built = buildTimetable(codes, { times: sc.times, days: sc.days || [], perDay: sc.perDay || 2 });
+  state.timetable = built.slots;
+  state.reg = Object.assign({}, state.reg, { schedule: { times: sc.times, days: sc.days || [], perDay: sc.perDay || 2 } });
+  saveState(); flushDb(); closeGate(); refreshAll();
+  flash(built.unplaced ? built.unplaced + ' course(s) did not fit. Add a day or a lecture slot.' : 'Your timetable is ready.');
+  if (pushSupported() && !savedPushSub()) {
+    askConfirm('Turn on phone notifications? PulseGPA will tell you when your notes, Classroom replies and marked tests are ready, even when you are in another app.')
+      .then(ok => { if (ok) enableNotifications(); });
+  }
+}
+
+/* ---------- class timer (dynamic island) ---------- */
 /* ---------- GPA coach ---------- */
 function checkGpaProgress() {
   const { cgpa } = calcCgpa();
@@ -1464,13 +1650,12 @@ function closeModal(id) {
 function populateSelects() {
   const opts = myCourses().map(c => `<option value="${c.code}">${c.code} — ${esc(c.title)}</option>`).join('');
   document.getElementById('aiCourseSelect').innerHTML = opts;
-  document.getElementById('timerCourseSelect').innerHTML = opts;
   document.getElementById('slotCourse').innerHTML = opts;
   document.getElementById('slotDay').innerHTML = DAYS.map(d => `<option value="${d}">${d}</option>`).join('');
   document.getElementById('activeWeekSelect').innerHTML = Array.from({ length: 14 }, (_, i) =>
     `<option value="${i + 1}" ${state.activeWeek === i + 1 ? 'selected' : ''}>Week ${i + 1}</option>`
   ).join('');
-  document.getElementById('timerCourseSelect').value = state.timer.code || (myCourses()[0] || COURSES[0]).code;
+  renderLevelFilters();
 }
 
 populateSelects();
@@ -1549,7 +1734,6 @@ function setNavBadge(tab, val, dot) {
 function updateNavBadges() {
   const carry = myCourses().filter(c => isCarryover(c.code)).length;
   setNavBadge('courses', carry > 0 ? carry : null);
-  setNavBadge('timer', state.timer.running ? true : null, true);
 }
 
 /* ---------- Classroom: a study chat that picks up the topic and notes you are on ---------- */
@@ -1757,6 +1941,7 @@ async function enableNotifications() {
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToBytes(PUSH_PUBLIC_KEY) });
     localStorage.setItem('pulsegpa_push', JSON.stringify(sub.toJSON()));
+    saveSubToServer(sub.toJSON());
     flash('Notifications are on for this device');
   } catch (e) {
     flash('Could not turn on notifications. Try again.');

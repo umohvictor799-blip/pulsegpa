@@ -548,3 +548,20 @@ a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label {
 .test-opt { text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .test-opt.on { background: rgba(47,143,131,.35); border-color: #2f8f83; }
 .test-foot { position: sticky; bottom: 0; padding: 10px 0 4px; background: #0b0b10; }
+
+/* Dynamic island: the running class timer, at the top of the screen */
+.island { position: fixed; top: max(10px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 960; display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 14px; border-radius: 999px; background: #000; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.45); min-width: 220px; max-width: calc(100vw - 32px); }
+.island[hidden] { display: none; }
+.island-dot { width: 8px; height: 8px; border-radius: 50%; background: #2f8f83; flex: none; animation: islandPulse 1.6s ease-in-out infinite; }
+@keyframes islandPulse { 50% { opacity: .35; } }
+.island-text { display: flex; flex-direction: column; line-height: 1.15; flex: 1; min-width: 0; }
+.island-text small { font-size: 11px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.island-clock { font-weight: 700; font-variant-numeric: tabular-nums; font-size: 16px; }
+.island-stop { border: 0; border-radius: 999px; padding: 8px 12px; background: #2f8f83; color: #fff; font-weight: 600; cursor: pointer; flex: none; }
+@media (prefers-reduced-motion: reduce) { .island-dot { animation: none; } }
+
+/* Every pop-up and sheet is full screen */
+.modal-backdrop { position: fixed; inset: 0; padding: 0; align-items: stretch; justify-content: stretch; }
+.modal-sheet, .small-sheet { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; margin: 0; display: flex; flex-direction: column; }
+.modal-sheet .modal-body { flex: 1; overflow-y: auto; }
+.auth-card { max-width: 560px; min-height: 100%; border-radius: 0; border: 0; box-shadow: none; background: transparent; }

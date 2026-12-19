@@ -65,8 +65,7 @@
         <h3 id="nowCourseTitle">No class scheduled right now</h3>
         <p class="muted" id="nowTopicText">Add slots in Timetable or tap a course to start studying.</p>
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start Timer</span></button>
-          <button class="btn btn-ghost" onclick="openAiFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.912 5.813a2 2 0 0 0 1.275 1.275L21 12l-5.813 1.912a2 2 0 0 0-1.275 1.275L12 21l-1.912-5.813a2 2 0 0 0-1.275-1.275L3 12l5.813-1.912a2 2 0 0 0 1.275-1.275L12 3z"/></svg><span>Note</span></button>
+          <button class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Join class</span></button>
         </div>
       </div>
 
@@ -100,15 +99,7 @@
       <div class="search-row">
         <input id="courseSearch" type="text" placeholder="Search course code or title..." oninput="renderCourses()" />
       </div>
-      <div class="chip-row" id="levelFilters">
-        <button class="chip active" onclick="setLevelFilter('ALL', this)">All</button>
-        <button class="chip" onclick="setLevelFilter('100', this)">100L</button>
-        <button class="chip" onclick="setLevelFilter('200', this)">200L</button>
-        <button class="chip" onclick="setLevelFilter('300', this)">300L</button>
-        <button class="chip" onclick="setLevelFilter('400', this)">400L</button>
-        <button class="chip" onclick="setLevelFilter('500', this)">500L</button>
-        <button class="chip" onclick="setLevelFilter('CO', this)">Carryovers</button>
-      </div>
+      <div class="chip-row" id="levelFilters"></div>
       <div id="courseList" class="card-list"></div>
     </section>
 
@@ -119,6 +110,7 @@
           <span class="label">ACADEMIC WEEK</span>
           <select id="activeWeekSelect" onchange="changeActiveWeek(this.value)"></select>
         </div>
+        <button class="btn btn-ghost btn-sm" onclick="openGate('schedule')">Rebuild</button>
         <button class="btn btn-primary btn-sm" onclick="openSlotModal()">+ Add Slot</button>
       </div>
       <div class="chip-row" id="dayChips"></div>
@@ -169,19 +161,6 @@
     </section>
 
     <!-- TAB: TIMER -->
-    <section id="tab-timer" class="tab-panel">
-      <div class="glass timer-card">
-        <span class="label">CONTINUOUS FOCUS TIMER</span>
-        <div class="timer-display" id="timerDisplay">00:00:00</div>
-        <select id="timerCourseSelect"></select>
-        <input id="timerTopicInput" type="text" placeholder="Topic you are studying (optional)" />
-        <div class="btn-row center">
-          <button class="btn btn-primary" id="btnTimerToggle" onclick="toggleTimer()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Start</span></button>
-          <button class="btn btn-ghost" onclick="stopAndLogTimer()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span>Stop & Log</span></button>
-        </div>
-        <p class="muted small" style="margin-top:12px;">Timer persists in localStorage even if you switch tabs or reload.</p>
-      </div>
-    </section>
     <!-- TAB: CLASSROOM -->
     <section id="tab-classroom" class="tab-panel">
       <div class="cls-wrap">
@@ -209,11 +188,11 @@
 
   </main>
 
-  <!-- Floating Mini Timer Bar -->
-  <div id="miniTimerBar" class="mini-timer" style="display:none;" onclick="switchTab('timer')">
-    <span class="pulse-dot"></span>
-    <span id="miniTimerCourse">Studying...</span>
-    <strong id="miniTimerClock">00:00:00</strong>
+  <!-- Dynamic island: the running class timer, shown at the top of the screen -->
+  <div id="island" class="island" hidden>
+    <span class="island-dot"></span>
+    <div class="island-text"><small id="islandCourse">Class</small><span class="island-clock" id="islandClock">00:00:00</span></div>
+    <button type="button" class="island-stop" onclick="stopAndLogTimer()">End class</button>
   </div>
 
   <!-- Bottom Navigation -->
@@ -223,7 +202,6 @@
     <button class="nav-btn" data-tab="courses" onclick="switchTab('courses')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Courses</span></button>
     <button class="nav-btn" data-tab="classroom" onclick="switchTab('classroom')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5"/></svg><span>Classroom</span></button>
     <button class="nav-btn" data-tab="notebook" onclick="switchTab('notebook')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg><span>Notes</span></button>
-    <button class="nav-btn" data-tab="timer" onclick="switchTab('timer')"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3L2 6"/><path d="M22 6l-3-3"/><path d="M10 2h4"/></svg><span>Timer</span></button>
   </nav>
 
   <!-- Course Detail Modal -->
