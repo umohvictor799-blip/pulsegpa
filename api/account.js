@@ -12,9 +12,23 @@ const SESSION_DAYS = 30;
 const MAX_STATE_BYTES = 2 * 1024 * 1024;
 
 let pool;
+// The connection string may carry its own sslmode, which overrides the pool setting. Remove it and verify the certificate here instead.
+function connectionString() {
+  const u = new URL(process.env.DATABASE_URL);
+  u.searchParams.delete('sslmode');
+  u.searchParams.delete('uselibpqcompat');
+  return u.toString();
+}
 function db() {
-  if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: true }, max: 3 });
+  if (!pool) pool = new Pool({ connectionString: connectionString(), ssl: { rejectUnauthorized: true }, max: 3 });
   return pool;
+}
+// Wrong-password lockout: five wrong attempts lock the registration number for 15 minutes.
+let limiterReady = null;
+function ensureLimiter() {
+  if (!limiterReady) limiterReady = db().query('CREATE TABLE IF NOT EXISTS login_fails (reg_no TEXT PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ)')
+    .catch(err => { limiterReady = null; throw err; });
+  return limiterReady;
 }
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -119,9 +133,25 @@ module.exports = async (req, res) => {
       const regNo = canonicalReg(body.regNo);
       const password = String(body.password || '');
       if (!regNo) return res.status(401).json({ error: 'credentials' });
+      await ensureLimiter();
+      const held = await db().query('SELECT 1 FROM login_fails WHERE reg_no = $1 AND locked_until > now()', [regNo]);
+      if (held.rows.length) return res.status(429).json({ error: 'locked' });
       const r = await db().query('SELECT id, email, name, reg_no, pass_hash FROM users WHERE reg_no = $1', [regNo]);
       const u = r.rows[0];
-      if (!u || !checkPassword(password, u.pass_hash)) return res.status(401).json({ error: 'credentials' });
+      if (!u || !checkPassword(password, u.pass_hash)) {
+        await db().query(
+          `INSERT INTO login_fails (reg_no, fails, locked_until) VALUES ($1, 1, NULL)
+           ON CONFLICT (reg_no) DO UPDATE SET
+             fails = CASE WHEN login_fails.locked_until IS NOT NULL AND login_fails.locked_until <= now() THEN 1 ELSE login_fails.fails + 1 END,
+             locked_until = CASE
+               WHEN login_fails.locked_until IS NOT NULL AND login_fails.locked_until <= now() THEN NULL
+               WHEN login_fails.fails + 1 >= 5 THEN now() + interval '15 minutes'
+               ELSE NULL END`,
+          [regNo]
+        );
+        return res.status(401).json({ error: 'credentials' });
+      }
+      await db().query('DELETE FROM login_fails WHERE reg_no = $1', [regNo]);
       await startSession(res, u.id);
       return res.status(200).json({ user: publicUser(await ensureRegNo(u)) });
     }
@@ -185,6 +215,7 @@ module.exports = async (req, res) => {
 
     return res.status(404).json({ error: 'not_found' });
   } catch (err) {
+    if (err && err.code === '23505') return res.status(409).json({ error: 'exists' });
     console.error('account error', action, err && err.message);
     return res.status(500).json({ error: 'server' });
   }

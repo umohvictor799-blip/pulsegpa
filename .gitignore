@@ -1,2 +1,5 @@
 # Google App Engine generated folder
 appengine-generated/
+
+# Local upload copy, not part of the app
+PulseGPA (1).zip

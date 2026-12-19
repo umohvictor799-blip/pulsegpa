@@ -239,7 +239,8 @@ const ACCOUNT_ERRORS = {
   name: 'Enter your full name.',
   password: 'Use a password of at least 8 characters.',
   google: 'Google sign-in could not be confirmed. Try again.',
-  google_off: 'Google sign-in is not set up yet. Use your registration number and password.'
+  google_off: 'Google sign-in is not set up yet. Use your registration number and password.',
+  locked: 'Too many wrong attempts. Wait 15 minutes, then try again.'
 };
 
 /* ---------- sign-in and course registration (full-screen steps) ---------- */
@@ -929,6 +930,7 @@ function renderCourseModal(code) {
       ${testOpen ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="showTestLock()">Resume session test</button>`
         : qz.sessionDue ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="startSessionTest('${code}')">Start session test</button>`
         : `<p class="muted small" style="margin-top:6px;">Check in to a class to unlock a session test.</p>`}
+      ${qz.lastSession ? `<details style="margin-top:10px;"><summary class="small">Last session test: ${qz.lastSession.pct}% (${esc(qz.lastSession.at)}) · review</summary>${qz.lastSession.detail.map(d => `<div class="small" style="margin-top:6px;"><strong>${esc(d.q)}</strong><br>Score ${d.score}/100. ${esc(d.fb)}</div>`).join("")}</details>` : ""}
     </div>
     <div style="margin-top:14px;">
       <div class="row-between"><span class="small"><strong>Final exam</strong> · 35 objective questions</span><small class="muted">${p.exam != null ? p.exam + '% · ' + (passedCourse ? 'Passed' : 'Failed') : 'Not taken'}</small></div>
@@ -1215,7 +1217,9 @@ function submitFinalExam() {
 function closeTest() {
   const code = activeTestCode();
   if (!code) return;
-  quizState(code).active = null;
+  const qz = quizState(code);
+  if (qz.active && qz.active.kind === 'session' && qz.active.result) qz.lastSession = { at: new Date().toDateString(), pct: qz.active.result.pct, detail: qz.active.result.detail };
+  qz.active = null;
   saveState(); showTestLock(); renderCourseModal(code); updateDashboard(); renderCourses();
 }
 document.addEventListener('DOMContentLoaded', () => { try { showTestLock(); } catch (e) {} });
@@ -1785,14 +1789,6 @@ function pushFor(title, body, pref) {
   if (!sub || !sub.endpoint) return null;
   if (pref && prefsNow()[pref] === false) return null;
   return { subscription: sub, title, body };
-}
-function notifyIfAway(title, body) {
-  if (!document.hidden) return;
-  const P = prefsNow(), t = String(title).toLowerCase();
-  if (t.includes('note') && !P.notifyNotes) return;
-  if (t.includes('marked') && !P.notifyMarks) return;
-  if (t.includes('classroom') && !P.notifyClass) return;
-  notifySelf(title, body);
 }
 
 
