@@ -2588,8 +2588,7 @@ function greetingText() {
   const h = Number(lagosNow().hhmm.slice(0, 2));
   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 21 ? 'Good evening' : 'Good night';
   const first = firstName();
-  const day = new Date().toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'Africa/Lagos' });
-  return (first ? part + ', ' + first : part) + ' · ' + day;
+  return first ? part + ', ' + first : part;
 }
 function renderHome() {
   const greet = document.getElementById('greetLine');
