@@ -1342,14 +1342,7 @@ function formatTime(sec) {
   return `${h}:${m}:${s}`;
 }
 function updateTimerUI() {
-  const island = document.getElementById('island');
-  if (!island) return;
-  let elapsed = state.timer.elapsedBefore || 0;
-  if (state.timer.running && state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
-  island.hidden = !state.timer.running;
-  document.body.classList.toggle('timer-on', !!state.timer.running);
-  document.getElementById('islandClock').textContent = formatTime(elapsed);
-  document.getElementById('islandCourse').textContent = (state.timer.code || 'Class') + (state.timer.topic ? ' · ' + state.timer.topic : '');
+  document.body.classList.remove('timer-on');
 }
 /* Ending a class logs its minutes, moves the course on one lecture, and makes the session test due. */
 function stopAndLogTimer() {
@@ -1693,7 +1686,6 @@ function gateSchedSave() {
   }
 }
 
-/* ---------- class timer (dynamic island) ---------- */
 /* ---------- GPA coach ---------- */
 function checkGpaProgress() {
   const { cgpa } = calcCgpa();
@@ -2467,8 +2459,7 @@ function renderHome() {
     home.id = 'homeTop'; home.className = 'home-top';
     hdr.insertAdjacentElement('afterend', home);
   }
-  const running = state.timer && state.timer.running;
-  home.innerHTML = running ? '<button class="btn btn-primary full go-back-btn" type="button" onclick="goBackToClass()">Go back to ' + (state.timer.mode === 'self' ? 'your study session' : 'class (live now)') + '</button>' : '';
+  home.innerHTML = '';
   ensureNotifButton();
 }
 
