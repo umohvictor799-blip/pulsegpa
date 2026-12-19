@@ -800,6 +800,7 @@ function updateNowBanner() {
     document.getElementById('nowCourseTitle').textContent = `${course.code} — ${course.title}`;
     document.getElementById('nowTopicText').textContent = topic;
     window._bannerSlot = { course, topic };
+    if (window._liveId !== slot.id) { window._liveId = slot.id; addNotice('Class is online', course.code + ' ' + course.title + ' has started. Join class now.'); }
   } else {
     document.getElementById('nowCourseTitle').textContent = 'No class available at the moment';
     document.getElementById('nowTopicText').textContent = `Next: ${course.code} at ${slot.start}`;
@@ -2321,6 +2322,7 @@ function setupAskAI() {
 function startLiveWatch() {
   setupAskAI();
   renderHome();
+  setTimeout(maybeSeasonToast, 800);
   updateNowBanner();
   setInterval(() => { updateNowBanner(); if (document.getElementById('timetableList')) renderTimetable(); }, 30000);
 }
@@ -2484,9 +2486,8 @@ function renderHome() {
     home.id = 'homeTop'; home.className = 'home-top';
     hdr.insertAdjacentElement('afterend', home);
   }
-  const season = seasonFor(lagosDate());
-  home.innerHTML = (season ? '<div class="season-card"><div class="season-title">' + esc(season.title) + '</div><p>' + esc(season.text) + '</p></div>' : '') +
-    '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
+  home.innerHTML = '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
+  ensureNotifButton();
 }
 
 /* ---------- Activity: what you did, day by day, with pie charts ---------- */
@@ -2616,3 +2617,75 @@ submitFinalExam = function () {
   logActivity({ type: 'test', code, topic: 'Final exam marked' });
   return r;
 };
+
+/* ---------- Notifications: a bell with a red dot until you have looked ---------- */
+function addNotice(title, body) {
+  try {
+    state.notifs = state.notifs || [];
+    state.notifs.unshift({ id: Date.now() + Math.random(), at: Date.now(), title: String(title).slice(0, 80), body: String(body || '').slice(0, 240), read: false });
+    state.notifs = state.notifs.slice(0, 50);
+    saveState(); renderNotifDot();
+  } catch (e) { /* never break the app for a notice */ }
+}
+function unreadCount() { return (state.notifs || []).filter(n => !n.read).length; }
+function renderNotifDot() { const dot = document.getElementById('notifDot'); if (dot) dot.hidden = unreadCount() === 0; }
+function ensureNotifButton() {
+  const acts = document.querySelector('.header-actions');
+  if (!acts || document.getElementById('notifBtn')) return;
+  const b = document.createElement('button');
+  b.id = 'notifBtn'; b.className = 'icon-btn notif-btn'; b.type = 'button';
+  b.title = 'Notifications'; b.setAttribute('aria-label', 'Notifications');
+  b.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span id="notifDot" class="notif-dot" hidden></span>';
+  b.onclick = openNotifs;
+  acts.insertBefore(b, acts.firstChild);
+  renderNotifDot();
+}
+function openNotifs() {
+  let el = document.getElementById('notifPanel');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'notifPanel'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  const list = state.notifs || [];
+  el.innerHTML = '<div class="test-wrap"><div class="test-head"><div class="row-between"><span class="badge badge-green">Notifications</span><button class="icon-btn" type="button" onclick="closeNotifs()" aria-label="Close">&times;</button></div><h2>What is new</h2></div>' +
+    (list.length ? list.map(n => '<div class="notif-item ' + (n.read ? '' : 'unread') + '"><div class="small"><b>' + esc(n.title) + '</b></div>' +
+      (n.body ? '<div class="muted small">' + esc(n.body) + '</div>' : '') +
+      '<div class="muted small">' + new Date(n.at).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</div></div>').join('')
+      : '<p class="muted small">No notifications yet.</p>') + '</div>';
+}
+function closeNotifs() {
+  const el = document.getElementById('notifPanel'); if (el) el.hidden = true;
+  (state.notifs || []).forEach(n => { n.read = true; });
+  saveState(); renderNotifDot();
+}
+/* The seasonal greeting pops up for about ten seconds, once a day, and is kept in the bell list. */
+function maybeSeasonToast() {
+  const s = seasonFor(lagosDate());
+  if (!s) return;
+  const key = lagosDateKey() + '|' + s.title;
+  if (state.seasonKey === key) return;
+  state.seasonKey = key; saveState();
+  addNotice(s.title, s.text);
+  const t = document.createElement('div');
+  t.className = 'season-toast'; t.setAttribute('role', 'status');
+  t.innerHTML = '<div class="season-title"></div><p></p>';
+  t.querySelector('.season-title').textContent = s.title;
+  t.querySelector('p').textContent = s.text;
+  document.body.appendChild(t);
+  setTimeout(() => { t.classList.add('gone'); setTimeout(() => t.remove(), 600); }, 10000);
+}
+/* Notices for the main events. */
+const _stopAndLog = stopAndLogTimer;
+stopAndLogTimer = function () {
+  const wasRunning = state.timer && state.timer.running, code = state.timer && state.timer.code;
+  const r = _stopAndLog.apply(this, arguments);
+  if (wasRunning) addNotice('Session ended', (code || 'Session') + ' has been logged to today\'s activity.');
+  return r;
+};
+const _saveNote3 = saveNote;
+saveNote = function (code, topic, note) { addNotice('Notes ready', topic || 'Your lesson notes are ready.'); return _saveNote3(code, topic, note); };
+const _submitSessionTest2 = submitSessionTest;
+submitSessionTest = async function () { const r = await _submitSessionTest2.apply(this, arguments); addNotice('Test marked', 'Your session test has been marked. Open the course to see the result.'); return r; };

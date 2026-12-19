@@ -638,3 +638,14 @@ html.large-text body { font-size: 1.12em; }
 .act-bar > span { display: block; height: 100%; background: var(--crimson); }
 .act-item { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
 .act-time { min-width: 48px; color: var(--muted); font-size: 12px; padding-top: 2px; }
+
+/* Notifications and the seasonal pop-up */
+.notif-btn { position: relative; }
+.notif-dot { position: absolute; top: 7px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 2px var(--bg); }
+.notif-dot[hidden] { display: none; }
+.notif-item { padding: 12px 0; border-top: 1px solid var(--border); }
+.notif-item.unread { border-left: 3px solid #ef4444; padding-left: 10px; }
+.season-toast { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 12px); z-index: 980; border-radius: 18px; padding: 14px 16px; background: linear-gradient(135deg, var(--crimson), #1f5f57); color: #fff; box-shadow: 0 12px 30px rgba(0,0,0,0.4); transition: opacity 0.5s, transform 0.5s; }
+.season-toast.gone { opacity: 0; transform: translateY(-12px); }
+.season-toast .season-title { font-weight: 700; font-size: 17px; margin-bottom: 4px; }
+.season-toast p { margin: 0; font-size: 14px; opacity: 0.95; }
