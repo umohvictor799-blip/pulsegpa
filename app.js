@@ -247,7 +247,7 @@ const ACCOUNT_ERRORS = {
 
 /* ---------- sign-in and course registration (full-screen steps) ---------- */
 const LEVELS = ['100', '200', '300', '400', '500'];
-const gate = { step: '', mode: 'in', fields: {}, level: '', carry: [], courses: [] };
+const gate = { step: '', mode: 'in', fields: {}, level: '', sem: '', carry: [], courses: [] };
 function myCourses() {
   if (!state.reg || !state.reg.done) return COURSES;
   const set = new Set(state.reg.courses || []);
@@ -269,7 +269,7 @@ function refreshAll() {
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
   gate.step = step;
-  if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; }
+  if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; gate.sem = (state.reg && state.reg.semester) || ''; }
   let el = document.getElementById('authGate');
   if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
   gateRender();
@@ -329,13 +329,18 @@ async function gateSubmit() {
 function gateValue(id) { const f = document.getElementById(id); return f ? f.value : ''; }
 function gateLevelHtml() {
   const canClose = state.reg && state.reg.done;
+  const semBtn = (v, label, note) => `<button type="button" class="level-btn ${gate.sem === v ? 'active' : ''}" onclick="gatePickSem('${v}')"><strong>${label}</strong><small>${note}</small></button>`;
   return `<p class="gate-step">Step 1 of 3</p>
-    <h2 id="gateTitle">Choose your level</h2>
-    <p class="muted small">Pick the level you are in this session. Your courses for that level come next.</p>
+    <h2 id="gateTitle">Your semester and level</h2>
+    <p class="muted small">Choose the semester you are in now. Only that semester's courses will show.</p>
+    <div class="level-grid">${semBtn('1st', 'First semester', 'Start of the session')}${semBtn('2nd', 'Second semester', 'Second half of the session')}</div>
+    <p class="muted small" style="margin-top:14px;">Then choose your level.</p>
     <div class="level-grid">${LEVELS.map(l => `<button type="button" class="level-btn" onclick="gatePickLevel('${l}')"><strong>${l} Level</strong><small>Year ${Number(l) / 100}</small></button>`).join('')}</div>
     ${canClose ? '<button class="btn btn-ghost full" type="button" onclick="closeGate()">Keep my current courses</button>' : ''}`;
 }
+function gatePickSem(v) { gate.sem = v; gateRender(); }
 function gatePickLevel(l) {
+  if (!gate.sem) return flash('Choose your semester first.');
   gate.level = l; gate.carry = [];
   if (l === '100') return gateGoCourses();
   gate.step = 'carry'; gateRender();
@@ -374,21 +379,19 @@ function gateTick(el, list) {
 }
 function gateCarryDone() { gateGoCourses(); }
 function gateGoCourses() {
-  const lvl = COURSES.filter(c => c.level === gate.level).map(c => c.code);
+  const lvl = COURSES.filter(c => c.level === gate.level && c.sem === gate.sem).map(c => c.code);
   gate.courses = Array.from(new Set([...lvl, ...gate.carry]));
   gate.step = 'courses'; gateRender();
 }
 function gateCoursesHtml() {
-  const lvl = COURSES.filter(c => c.level === gate.level);
+  const lvl = COURSES.filter(c => c.level === gate.level && c.sem === gate.sem);
   const carry = COURSES.filter(c => gate.carry.includes(c.code) && c.level !== gate.level);
   const row = c => `<label class="pick"><input type="checkbox" value="${c.code}" ${gate.courses.includes(c.code) ? 'checked' : ''} onchange="gateTick(this,'courses')" /><span><b>${c.code}</b> ${esc(c.title)}<small>${c.units} units</small></span></label>`;
-  const sem = s => lvl.filter(c => c.sem === s);
   return `<p class="gate-step">Step 3 of 3</p>
     <h2 id="gateTitle">Your ${gate.level} Level courses</h2>
     <p class="muted small">Every course is ticked. Untick any you are not taking.</p>
     ${carry.length ? `<div class="pick-head">Carryovers from ${Number(gate.level) - 100} Level</div><div class="pick-list">${carry.map(row).join('')}</div>` : ''}
-    <div class="pick-head">First semester</div><div class="pick-list">${sem('1st').map(row).join('')}</div>
-    <div class="pick-head">Second semester</div><div class="pick-list">${sem('2nd').map(row).join('')}</div>
+    <div class="pick-head">${gate.sem === '1st' ? 'First' : 'Second'} semester courses</div><div class="pick-list">${lvl.map(row).join('')}</div>
     <div class="btn-row">
       <button class="btn btn-ghost" type="button" onclick="openGate('level')">Back</button>
       <button class="btn btn-primary" type="button" onclick="gateSave()">Save my courses</button>
@@ -401,6 +404,7 @@ function gateSave() {
   state.reg = {
     done: true,
     level: gate.level,
+    semester: gate.sem,
     carryovers: gate.carry.filter(c => codes.includes(c)),
     courses: codes
   };
@@ -790,7 +794,7 @@ function updateNowBanner() {
   const course = findCourse(slot.code) || COURSES[0];
   const topic = slot.topic || nextLectureTopic(course.code);
   document.getElementById('nowBadge').textContent = live ? 'CLASS IS ONLINE' : 'UP NEXT';
-  document.getElementById('nowTimeRange').textContent = `Week ${Math.min(12, (getCourseProg(course.code).lectureNo || 0) + 1)} • ${slot.day} • ${slot.start}–${slot.end}`;
+  document.getElementById('nowTimeRange').textContent = `Week ${Math.min(14, (getCourseProg(course.code).lectureNo || 0) + 1)} • ${slot.day} • ${slot.start}–${slot.end}`;
   if (live) {
     document.getElementById('nowCourseTitle').textContent = `${course.code} — ${course.title}`;
     document.getElementById('nowTopicText').textContent = topic;
@@ -1221,13 +1225,20 @@ function closeTest() {
 document.addEventListener('DOMContentLoaded', () => { try { showTestLock(); } catch (e) {} });
 
 /* ---------- timetable ---------- */
+let timetableView = 'day';
 function renderTimetable() {
+  const views = `<div class="chip-row" style="margin-bottom:10px;"><button class="chip ${timetableView === 'day' ? 'active' : ''}" type="button" onclick="timetableView='day';renderTimetable()">Daily</button><button class="chip ${timetableView === 'weeks' ? 'active' : ''}" type="button" onclick="timetableView='weeks';renderTimetable()">14-week plan</button></div>`;
+  if (timetableView === 'weeks') {
+    document.getElementById('dayChips').innerHTML = '';
+    document.getElementById('timetableList').innerHTML = views + weekPlanHtml();
+    return;
+  }
   document.getElementById('dayChips').innerHTML = DAYS.map(d =>
     `<button class="chip ${d === activeDay ? 'active' : ''}" onclick="activeDay='${d}';renderTimetable();">${d}</button>`
   ).join('');
-  const slots = state.timetable.filter(s => s.day === activeDay).sort((a, b) => a.start.localeCompare(b.start));
   const liveNow = liveSlot();
-  document.getElementById('timetableList').innerHTML = slots.length ? slots.map(s => {
+  const slots = state.timetable.filter(s => s.day === activeDay).sort((a, b) => a.start.localeCompare(b.start));
+  document.getElementById('timetableList').innerHTML = views + (slots.length ? slots.map(s => {
     const c = findCourse(s.code) || { code: s.code, title: s.code, level: '', sem: '', units: 0 };
     const topic = s.topic || topicFor(c, state.activeWeek);
     return `<div class="glass">
@@ -1241,7 +1252,7 @@ function renderTimetable() {
         ? `<button class="btn btn-primary btn-sm full" style="margin-top:10px;" onclick="startSlot(${s.id})">Join class</button>`
         : `<div class="muted small" style="margin-top:10px;">No class available at the moment. Starts at ${s.start}.</div>`}
     </div>`;
-  }).join('') : `<div class="glass muted">No classes scheduled for ${activeDay}. Tap "+ Add Slot" to add one.</div>`;
+  }).join('') : `<div class="glass muted">No classes scheduled for ${activeDay}. Tap "+ Add Slot" to add one.</div>`);
 }
 
 function openSlotModal() { document.getElementById('slotModal').style.display = 'flex'; }
@@ -1380,12 +1391,12 @@ async function startClass(code, topic) {
 function nextLectureTopic(code) {
   const c = findCourse(code);
   if (!c) return '';
-  const week = Math.min(12, (getCourseProg(code).lectureNo || 0) + 1);
+  const week = Math.min(14, (getCourseProg(code).lectureNo || 0) + 1);
   return topicFor(c, week);
 }
 
 /* ---------- AI lecturer: full-screen lecture, read aloud ---------- */
-let lecScript = '', lecChunks = [];
+let lecScript = '', lecParts = [], lecPos = 0, lecState = 'idle', lecUtter = 0;
 function openLectureShell() {
   let el = document.getElementById('lecture');
   if (!el) {
@@ -1406,7 +1417,7 @@ function renderLecture(code, topic, note, lastTopic, error) {
   const el = openLectureShell();
   const c = findCourse(code) || { code, title: code };
   const day = DAYS[(new Date().getDay() + 6) % 7];
-  const week = Math.min(12, (getCourseProg(code).lectureNo || 0) + 1);
+  const week = Math.min(14, (getCourseProg(code).lectureNo || 0) + 1);
   let body = '<p class="muted small">The lecturer is preparing today\'s lesson…</p>';
   let outline = '';
   if (error) body = `<p class="r small">${esc(error)}</p>`;
@@ -1424,7 +1435,17 @@ function renderLecture(code, topic, note, lastTopic, error) {
     </div>
     ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
     <div class="test-q"><strong>Lecture</strong>${body}</div>
-    <div class="test-foot btn-row"><button class="btn btn-ghost" id="lecSpeak" type="button" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>Listen</button><button class="btn btn-primary" type="button" onclick="endLecture()">End class</button></div>
+    <div class="test-foot lec-foot">
+      <div class="lec-player">
+        <button class="btn btn-ghost" type="button" onclick="lecSkip(-1)" ${note ? '' : 'disabled'}>Back</button>
+        <button class="btn btn-primary" id="lecSpeak" type="button" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>Play</button>
+        <button class="btn btn-ghost" type="button" onclick="lecSkip(1)" ${note ? '' : 'disabled'}>Next</button>
+      </div>
+      <div class="lec-meta"><small class="muted" id="lecProgress">${note ? 'Lecture audio ready' : 'Preparing the lecture…'}</small>
+        <div class="chip-row">${[0.8, 1, 1.2].map(v => `<button class="chip ${Math.abs(prefsNow().voiceRate - v) < 0.01 ? 'active' : ''}" type="button" onclick="setLecSpeed(${v})">${v}x</button>`).join('')}</div>
+      </div>
+      <button class="btn btn-danger" type="button" onclick="endLecture()">End class</button>
+    </div>
   </div>`;
 }
 function lectureScript(code, topic, note) {
@@ -1453,28 +1474,50 @@ function pickVoice() {
   for (const rx of prefs) { const v = vs.find(x => rx.test(x.name)); if (v) return v; }
   return vs[0] || null;
 }
-function setSpeakLabel(on) { const b = document.getElementById('lecSpeak'); if (b) b.textContent = on ? 'Pause' : 'Listen'; }
+function setPlayerUI() {
+  const b = document.getElementById('lecSpeak');
+  if (b) b.textContent = lecState === 'playing' ? 'Pause' : lecState === 'paused' ? 'Resume' : 'Play';
+  const p = document.getElementById('lecProgress');
+  if (p) p.textContent = lecState === 'idle' && lecPos >= lecParts.length && lecParts.length ? 'Lecture finished' : lecParts.length ? 'Part ' + (lecPos + 1) + ' of ' + lecParts.length : 'Lecture audio ready';
+}
 function stopSpeaking() {
-  lecChunks = [];
+  lecUtter++;
+  lecState = 'idle'; lecPos = 0; lecParts = [];
   if ('speechSynthesis' in window) speechSynthesis.cancel();
-  setSpeakLabel(false);
+  setPlayerUI();
 }
 function lectureSpeak() {
   if (!('speechSynthesis' in window)) return flash('Listening is not available in this browser.');
-  if (speechSynthesis.speaking) return stopSpeaking();
-  lecChunks = chunkText(lecScript, 180);
-  setSpeakLabel(true);
-  speakNextChunk();
+  if (lecState === 'playing') { speechSynthesis.pause(); lecState = 'paused'; return setPlayerUI(); }
+  if (lecState === 'paused') { speechSynthesis.resume(); lecState = 'playing'; return setPlayerUI(); }
+  if (!lecScript) return flash('The lecture is still being prepared.');
+  if (!lecParts.length || lecPos >= lecParts.length) { lecParts = chunkText(lecScript, 180); lecPos = 0; }
+  lecState = 'playing';
+  speakPart();
 }
-function speakNextChunk() {
-  if (!lecChunks.length) return setSpeakLabel(false);
-  const u = new SpeechSynthesisUtterance(lecChunks.shift());
+function speakPart() {
+  const id = ++lecUtter;
+  if (lecPos >= lecParts.length) { lecState = 'idle'; return setPlayerUI(); }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(lecParts[lecPos]);
   const v = pickVoice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
   u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02;
-  u.onend = speakNextChunk;
-  u.onerror = () => setSpeakLabel(false);
+  u.onend = () => { if (id !== lecUtter || lecState !== 'playing') return; lecPos++; speakPart(); };
+  u.onerror = () => { if (id !== lecUtter) return; lecState = 'idle'; setPlayerUI(); };
   speechSynthesis.speak(u);
+  setPlayerUI();
+}
+function lecSkip(step) {
+  if (!lecParts.length) return;
+  lecPos = Math.max(0, Math.min(lecParts.length - 1, lecPos + step));
+  if (lecState === 'playing' || lecState === 'paused') { lecState = 'playing'; speakPart(); } else setPlayerUI();
+}
+function setLecSpeed(v) {
+  state.prefs = Object.assign({}, state.prefs || {}, { voiceRate: v });
+  saveState();
+  document.querySelectorAll('#lecSpeed .chip, .lec-meta .chip').forEach(b => b.classList.toggle('active', b.textContent === v + 'x'));
+  if (lecState === 'playing') speakPart();
 }
 function endLecture() {
   stopAndLogTimer();
@@ -2270,3 +2313,50 @@ function startLiveWatch() {
   setInterval(() => { updateNowBanner(); if (document.getElementById('timetableList')) renderTimetable(); }, 30000);
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLiveWatch); else startLiveWatch();
+
+/* ---------- 14-week plan: every week, every topic, tests and exams marked ---------- */
+const PLAN_WEEKS = 14;
+const TEST_WEEK = 7;      // continuous assessment test (covers weeks 1 to 6)
+const REVISION_WEEK = 13; // revision and problem solving
+const EXAM_WEEK = 14;     // final examination week
+function weekKind(w) {
+  if (w === TEST_WEEK) return 'test';
+  if (w === REVISION_WEEK) return 'revision';
+  if (w === EXAM_WEEK) return 'exam';
+  return 'lecture';
+}
+function weekPlan(code) {
+  const c = findCourse(code) || { code, title: code };
+  const own = state.topics[code] || [];
+  const plan = [];
+  let lectureNo = 0;
+  for (let w = 1; w <= PLAN_WEEKS; w++) {
+    const kind = weekKind(w);
+    let title;
+    if (kind === 'test') title = 'Continuous assessment test (topics of weeks 1 to 6)';
+    else if (kind === 'revision') title = 'Revision and problem solving';
+    else if (kind === 'exam') title = 'Final examination (all topics of the course)';
+    else {
+      lectureNo++;
+      title = own[lectureNo - 1] || getDefaultTopic(c, w).replace(/^Week \d+: /, '').replace(/ \([^)]*\)$/, '');
+    }
+    plan.push({ week: w, kind, title });
+  }
+  return plan;
+}
+function weekPlanHtml() {
+  const codes = [...new Set(state.timetable.map(s => s.code))];
+  const courses = codes.length ? codes.map(findCourse).filter(Boolean) : myCourses();
+  if (!courses.length) return '<div class="glass muted">Build your timetable first. Your 14-week plan appears here.</div>';
+  return courses.map(c => {
+    const slots = state.timetable.filter(s => s.code === c.code).sort((a, b) => a.day.localeCompare(b.day) || a.start.localeCompare(b.start));
+    const when = slots.length ? slots.map(s => s.day + ' ' + s.start + '–' + s.end).join(', ') : 'Not on your timetable yet';
+    const rows = weekPlan(c.code).map(w => {
+      const tag = w.kind === 'test' ? '<span class="badge" style="color:var(--amber)">TEST</span>'
+        : w.kind === 'exam' ? '<span class="badge badge-crimson">EXAM</span>'
+        : w.kind === 'revision' ? '<span class="badge">REVISION</span>' : '';
+      return `<div class="week-row ${w.kind}"><span class="week-no">W${w.week}</span><div><div class="small">${esc(w.title)}</div>${w.kind === 'lecture' ? `<div class="muted small">${esc(when)}</div>` : ''}</div>${tag}</div>`;
+    }).join('');
+    return `<div class="glass" style="margin-bottom:12px;"><div class="course-title">${esc(c.code)} — ${esc(c.title)}</div><div class="muted small" style="margin-bottom:6px;">${c.level}L · ${c.sem} semester</div>${rows}</div>`;
+  }).join('');
+}

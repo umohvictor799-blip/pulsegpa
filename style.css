@@ -589,3 +589,16 @@ html.large-text body { font-size: 1.12em; }
 .ask-suggest:empty { display: none; }
 .ask-form { display: flex; gap: 10px; align-items: flex-end; padding: 12px 0; border-top: 1px solid var(--border); }
 .ask-form textarea { flex: 1; min-width: 0; resize: none; max-height: 140px; }
+
+/* Semester and level choice */
+.level-btn.active { border-color: var(--crimson); box-shadow: 0 0 0 2px var(--crimson-glow); }
+/* 14-week plan */
+.week-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); min-width: 0; }
+.week-row > div { flex: 1; min-width: 0; }
+.week-no { min-width: 40px; font-weight: 700; color: var(--crimson); }
+.week-row.test .week-no, .week-row.exam .week-no { color: var(--amber); }
+.week-row.revision .week-no { color: var(--muted); }
+/* Lecture player */
+.lec-foot { flex-direction: column; align-items: stretch; gap: 10px; }
+.lec-player { display: flex; gap: 8px; justify-content: center; }
+.lec-meta { display: flex; flex-direction: column; gap: 8px; align-items: center; }
