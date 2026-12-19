@@ -799,3 +799,9 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 
 .cls-head { display: block; text-align: left; }
 .cls-head p { margin: 2px 0 0; }
+
+/* Registration number card: shown after sign-up and in Settings */
+.reg-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; margin: 0 0 14px; border-radius: 14px; border: 1px solid rgba(215,38,61,.5); background: rgba(215,38,61,.12); }
+.reg-card small { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.reg-card strong { font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.reg-card-inline { margin: 6px 0 4px; }

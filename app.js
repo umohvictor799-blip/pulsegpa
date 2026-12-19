@@ -318,10 +318,12 @@ async function gateSubmit() {
     gateMsg('Creating your account…');
     const res = await apiCall('register', 'POST', { name, email, password });
     if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
+    gate.welcomeReg = (res.data.user && res.data.user.regNo) || '';
     return startCloud(res.data.user);
   }
   const regNo = gateValue('gReg').trim();
   if (!regNo || !password) return gateMsg('Enter your registration number and password.');
+  gate.welcomeReg = '';
   gateMsg('Signing in…');
   const res = await apiCall('login', 'POST', { regNo, password });
   if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
@@ -331,7 +333,8 @@ function gateValue(id) { const f = document.getElementById(id); return f ? f.val
 function gateLevelHtml() {
   const canClose = state.reg && state.reg.done;
   const semBtn = (v, label, note) => `<button type="button" class="level-btn ${gate.sem === v ? 'active' : ''}" onclick="gatePickSem('${v}')"><strong>${label}</strong><small>${note}</small></button>`;
-  return `<p class="gate-step">Step 1 of 3</p>
+  const regCard = gate.welcomeReg ? `<div class="reg-card"><small>Your registration number</small><strong>${esc(gate.welcomeReg)}</strong><span class="muted small">Write it down. You sign in with it.</span></div>` : '';
+  return `${regCard}<p class="gate-step">Step 1 of 3</p>
     <h2 id="gateTitle">Your semester and level</h2>
     <p class="muted small">Choose the semester you are in now. Only that semester's courses will show.</p>
     <div class="level-grid">${semBtn('1st', 'First semester', 'Start of the session')}${semBtn('2nd', 'Second semester', 'Second half of the session')}</div>
@@ -462,7 +465,13 @@ function renderAccount() {
     btn('Sign in', () => { closeModal('settingsModal'); openGate('signin'); }, 'btn btn-primary full');
     return;
   }
-  line((cloudUser.name || 'Student') + (cloudUser.regNo ? ' · ' + cloudUser.regNo : ''), 'strong');
+  line(cloudUser.name || 'Student', 'strong');
+  if (cloudUser.regNo) {
+    const reg = document.createElement('div'); reg.className = 'reg-card reg-card-inline';
+    reg.innerHTML = '<small>Registration number</small>';
+    const num = document.createElement('strong'); num.textContent = cloudUser.regNo; reg.appendChild(num);
+    box.appendChild(reg);
+  }
   line(cloudUser.email);
   line('Your courses and notes are saved to your account.');
   btn('Change level and courses', () => { closeModal('settingsModal'); openGate('level'); });
