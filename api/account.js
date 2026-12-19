@@ -19,14 +19,27 @@ function connectionString() {
   u.searchParams.delete('uselibpqcompat');
   return u.toString();
 }
+// Neon closes idle connections. A dropped connection is replaced and the query is retried once.
+function resetPool() { const p = pool; pool = null; if (p) p.end().catch(() => {}); }
+async function dbq(text, params) {
+  try { return await db().query(text, params); }
+  catch (err) {
+    if (err && err.code === '23505') throw err;
+    const msg = String((err && err.message) || '');
+    const dropped = /terminated|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|Connection|timeout/i.test(msg) || ['57P01', '08006', '08003', '08000'].includes(err && err.code);
+    if (!dropped) throw err;
+    resetPool();
+    return db().query(text, params);
+  }
+}
 function db() {
-  if (!pool) pool = new Pool({ connectionString: connectionString(), ssl: { rejectUnauthorized: true }, max: 3 });
+  if (!pool) pool = new Pool({ connectionString: connectionString(), ssl: { rejectUnauthorized: true }, max: 3, idleTimeoutMillis: 5000, keepAlive: true, connectionTimeoutMillis: 10000 });
   return pool;
 }
 // Wrong-password lockout: five wrong attempts lock the registration number for 15 minutes.
 let limiterReady = null;
 function ensureLimiter() {
-  if (!limiterReady) limiterReady = db().query('CREATE TABLE IF NOT EXISTS login_fails (reg_no TEXT PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ)')
+  if (!limiterReady) limiterReady = dbq('CREATE TABLE IF NOT EXISTS login_fails (reg_no TEXT PRIMARY KEY, fails INT NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ)')
     .catch(err => { limiterReady = null; throw err; });
   return limiterReady;
 }
@@ -62,7 +75,7 @@ const publicUser = u => ({ email: u.email, name: u.name || '', regNo: u.reg_no |
 async function currentUser(req) {
   const token = readCookie(req);
   if (!token) return null;
-  const r = await db().query(
+  const r = await dbq(
     'SELECT u.id, u.email, u.name, u.reg_no FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()',
     [sha(token)]
   );
@@ -70,7 +83,7 @@ async function currentUser(req) {
 }
 async function startSession(res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
-  await db().query(
+  await dbq(
     "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + ($3 || ' days')::interval)",
     [sha(token), userId, String(SESSION_DAYS)]
   );
@@ -87,7 +100,7 @@ const canonicalReg = raw => {
 // Every student gets a registration number once, the first time the account is used.
 async function ensureRegNo(row) {
   if (!row || row.reg_no) return row;
-  const r = await db().query(
+  const r = await dbq(
     "UPDATE users SET reg_no = '025/CYB/' || lpad(nextval('reg_seq')::text, 3, '0') WHERE id = $1 AND reg_no IS NULL RETURNING id, email, name, reg_no",
     [row.id]
   );
@@ -101,7 +114,7 @@ const PUSH_HOSTS = [
 // Subscriptions and reminder history. Created on first use.
 let pushReady = null;
 function ensurePush() {
-  if (!pushReady) pushReady = db().query(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id BIGINT NOT NULL, sub JSONB NOT NULL);
+  if (!pushReady) pushReady = dbq(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id BIGINT NOT NULL, sub JSONB NOT NULL);
     CREATE TABLE IF NOT EXISTS reminder_log (user_id BIGINT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (user_id, key));`)
     .catch(err => { pushReady = null; throw err; });
   return pushReady;
@@ -131,9 +144,9 @@ module.exports = async (req, res) => {
       if (name.length < 2) return res.status(400).json({ error: 'name' });
       if (!validGmail(email)) return res.status(400).json({ error: 'gmail' });
       if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'password' });
-      const exists = await db().query('SELECT id FROM users WHERE email = $1', [email]);
+      const exists = await dbq('SELECT id FROM users WHERE email = $1', [email]);
       if (exists.rows.length) return res.status(409).json({ error: 'exists' });
-      const r = await db().query(
+      const r = await dbq(
         'INSERT INTO users (email, pass_hash, name) VALUES ($1, $2, $3) RETURNING id, email, name, reg_no',
         [email, hashPassword(password), name]
       );
@@ -147,12 +160,12 @@ module.exports = async (req, res) => {
       const password = String(body.password || '');
       if (!regNo) return res.status(401).json({ error: 'credentials' });
       await ensureLimiter();
-      const held = await db().query('SELECT 1 FROM login_fails WHERE reg_no = $1 AND locked_until > now()', [regNo]);
+      const held = await dbq('SELECT 1 FROM login_fails WHERE reg_no = $1 AND locked_until > now()', [regNo]);
       if (held.rows.length) return res.status(429).json({ error: 'locked' });
-      const r = await db().query('SELECT id, email, name, reg_no, pass_hash FROM users WHERE reg_no = $1', [regNo]);
+      const r = await dbq('SELECT id, email, name, reg_no, pass_hash FROM users WHERE reg_no = $1', [regNo]);
       const u = r.rows[0];
       if (!u || !checkPassword(password, u.pass_hash)) {
-        await db().query(
+        await dbq(
           `INSERT INTO login_fails (reg_no, fails, locked_until) VALUES ($1, 1, NULL)
            ON CONFLICT (reg_no) DO UPDATE SET
              fails = CASE WHEN login_fails.locked_until IS NOT NULL AND login_fails.locked_until <= now() THEN 1 ELSE login_fails.fails + 1 END,
@@ -164,7 +177,7 @@ module.exports = async (req, res) => {
         );
         return res.status(401).json({ error: 'credentials' });
       }
-      await db().query('DELETE FROM login_fails WHERE reg_no = $1', [regNo]);
+      await dbq('DELETE FROM login_fails WHERE reg_no = $1', [regNo]);
       await startSession(res, u.id);
       return res.status(200).json({ user: publicUser(await ensureRegNo(u)) });
     }
@@ -179,7 +192,7 @@ module.exports = async (req, res) => {
       const verified = info && (info.email_verified === 'true' || info.email_verified === true);
       if (!info || info.aud !== clientId || !verified) return res.status(401).json({ error: 'google' });
       const email = String(info.email).toLowerCase();
-      const r = await db().query(
+      const r = await dbq(
         `INSERT INTO users (email, google_sub, name) VALUES ($1, $2, $3)
          ON CONFLICT (email) DO UPDATE SET google_sub = EXCLUDED.google_sub
          RETURNING id, email, name, reg_no`,
@@ -192,7 +205,7 @@ module.exports = async (req, res) => {
 
     if (action === 'logout' && req.method === 'POST') {
       const token = readCookie(req);
-      if (token) await db().query('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]);
+      if (token) await dbq('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]);
       clearSession(res);
       return res.status(200).json({ ok: true });
     }
@@ -206,14 +219,14 @@ module.exports = async (req, res) => {
         if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !PUSH_HOSTS.some(rx => rx.test(sub.endpoint))) {
           return res.status(400).json({ error: 'subscription' });
         }
-        await db().query(
+        await dbq(
           'INSERT INTO push_subs (endpoint, user_id, sub) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, sub = EXCLUDED.sub',
           [sub.endpoint, u.id, JSON.stringify(sub)]
         );
         return res.status(200).json({ ok: true });
       }
       if (req.method === 'DELETE') {
-        await db().query('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
+        await dbq('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
         return res.status(200).json({ ok: true });
       }
     }
@@ -227,14 +240,14 @@ module.exports = async (req, res) => {
         if (!sub || typeof sub.endpoint !== 'string' || !sub.keys || !PUSH_HOSTS.some(rx => rx.test(sub.endpoint))) {
           return res.status(400).json({ error: 'subscription' });
         }
-        await db().query(
+        await dbq(
           'INSERT INTO push_subs (endpoint, user_id, sub) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, sub = EXCLUDED.sub',
           [sub.endpoint, u.id, JSON.stringify(sub)]
         );
         return res.status(200).json({ ok: true });
       }
       if (req.method === 'DELETE') {
-        await db().query('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
+        await dbq('DELETE FROM push_subs WHERE endpoint = $1 AND user_id = $2', [String(body.endpoint || ''), u.id]);
         return res.status(200).json({ ok: true });
       }
     }
@@ -243,12 +256,12 @@ module.exports = async (req, res) => {
       const u = await currentUser(req);
       if (!u) return res.status(401).json({ error: 'signed_out' });
       if (req.method === 'GET') {
-        const r = await db().query('SELECT state, saved_at FROM app_state WHERE user_id = $1', [u.id]);
+        const r = await dbq('SELECT state, saved_at FROM app_state WHERE user_id = $1', [u.id]);
         if (!r.rows[0]) return res.status(200).json({ state: null, savedAt: 0 });
         return res.status(200).json({ state: r.rows[0].state, savedAt: Number(r.rows[0].saved_at) });
       }
       if (req.method === 'DELETE') {
-        await db().query('DELETE FROM app_state WHERE user_id = $1', [u.id]);
+        await dbq('DELETE FROM app_state WHERE user_id = $1', [u.id]);
         return res.status(200).json({ ok: true });
       }
       if (req.method === 'PUT') {
@@ -258,7 +271,7 @@ module.exports = async (req, res) => {
         const json = JSON.stringify(state);
         if (json.length > MAX_STATE_BYTES) return res.status(413).json({ error: 'too_large' });
         // Only overwrite the saved copy when this device's copy is newer.
-        await db().query(
+        await dbq(
           `INSERT INTO app_state (user_id, state, saved_at, updated_at) VALUES ($1, $2, $3, now())
            ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, saved_at = EXCLUDED.saved_at, updated_at = now()
            WHERE app_state.saved_at <= EXCLUDED.saved_at`,

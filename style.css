@@ -805,3 +805,13 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .reg-card small { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .reg-card strong { font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .reg-card-inline { margin: 6px 0 4px; }
+
+/* Sign-up and sign-in pop-up with the registration number */
+.reg-pop { display: flex; flex-direction: column; gap: 12px; }
+.reg-pop h3 { margin: 0; font-size: 18px; }
+.reg-card-copy { margin: 0; }
+.reg-copy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.reg-copy { width: 44px; height: 44px; flex: none; }
+.reg-pop-backdrop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0,0,0,.7); }
+.reg-pop { width: 100%; max-width: 360px; margin: 0; padding: 20px; border-radius: 18px; background: #16161d; border: 1px solid var(--border); box-shadow: 0 20px 50px rgba(0,0,0,.6); box-sizing: border-box; }
+.reg-pop { height: auto !important; min-height: 0 !important; flex: none !important; align-self: center; }

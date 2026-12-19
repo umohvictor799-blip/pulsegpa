@@ -192,9 +192,22 @@ function hasLocalData() {
 async function apiCall(action, method, payload) {
   const opts = { method: method || 'GET', credentials: 'same-origin', headers: {} };
   if (payload) { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  const r = await fetch('/api/account?action=' + action, opts);
-  const data = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, data };
+  const attempt = async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const r = await fetch('/api/account?action=' + action, Object.assign({}, opts, { signal: ctrl.signal }));
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok && !data.error) data.error = r.status >= 500 ? 'server' : 'server';
+      return { ok: r.ok, status: r.status, data };
+    } catch (e) {
+      return { ok: false, status: 0, data: { error: e && e.name === 'AbortError' ? 'timeout' : 'network' } };
+    } finally { clearTimeout(timer); }
+  };
+  let res = await attempt();
+  // Reads are safe to repeat; a sign-up is not, so it is only retried for reads.
+  if (res.status === 0 && (opts.method === 'GET')) res = await attempt();
+  return res;
 }
 /* Attach this device to the signed-in account: take the newer copy, or upload this device's data. */
 async function startCloud(user) {
@@ -236,6 +249,9 @@ async function initCloudSync() {
 
 const ACCOUNT_ERRORS = {
   credentials: 'That registration number or password is not right.',
+  network: 'No connection to the server. Check your internet and try again.',
+  timeout: 'The server is taking too long. Tap the button to try again.',
+  server: 'The server had a problem. Try again in a moment.',
   exists: 'An account with this Gmail address already exists. Sign in instead.',
   gmail: 'Use your Gmail address, the one ending in @gmail.com.',
   name: 'Enter your full name.',
@@ -318,23 +334,45 @@ async function gateSubmit() {
     gateMsg('Creating your account…');
     const res = await apiCall('register', 'POST', { name, email, password });
     if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
-    gate.welcomeReg = (res.data.user && res.data.user.regNo) || '';
+    await showRegPopup('Account created successfully', res.data.user.name || 'Welcome', res.data.user.regNo || '');
     return startCloud(res.data.user);
   }
   const regNo = gateValue('gReg').trim();
   if (!regNo || !password) return gateMsg('Enter your registration number and password.');
-  gate.welcomeReg = '';
   gateMsg('Signing in…');
   const res = await apiCall('login', 'POST', { regNo, password });
   if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
+  await showRegPopup('Signed in', res.data.user.name || 'Welcome', res.data.user.regNo || '');
   await startCloud(res.data.user);
+}
+const COPY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+/* Pop-up after sign-up or sign-in: the registration number, with a copy icon. Resolves when continued. */
+function showRegPopup(title, name, regNo) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop reg-pop-backdrop';
+    wrap.style.cssText = 'display:flex;z-index:990;';
+    wrap.innerHTML = `<div class="modal-sheet small-sheet reg-pop" role="dialog" aria-modal="true" aria-labelledby="regPopTitle">
+      <h3 id="regPopTitle">${esc(title)}</h3>
+      <p class="muted small">${esc(name)}, keep this registration number. You sign in with it and your password.</p>
+      <div class="reg-card reg-card-copy"><small>Your registration number</small>
+        <div class="reg-copy-row"><strong>${esc(regNo || 'Not available yet')}</strong>
+        <button type="button" class="icon-btn reg-copy" aria-label="Copy registration number" title="Copy">${COPY_ICON}</button></div></div>
+      <button class="btn btn-primary full" type="button" id="regPopOk">Continue</button></div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('#regPopOk').onclick = () => { wrap.remove(); resolve(); };
+    wrap.querySelector('.reg-copy').onclick = async () => {
+      if (!regNo) return flash('No number to copy yet.');
+      try { await navigator.clipboard.writeText(regNo); flash('Registration number copied'); }
+      catch (e) { flash('Could not copy. Press and hold the number to copy it.'); }
+    };
+  });
 }
 function gateValue(id) { const f = document.getElementById(id); return f ? f.value : ''; }
 function gateLevelHtml() {
   const canClose = state.reg && state.reg.done;
   const semBtn = (v, label, note) => `<button type="button" class="level-btn ${gate.sem === v ? 'active' : ''}" onclick="gatePickSem('${v}')"><strong>${label}</strong><small>${note}</small></button>`;
-  const regCard = gate.welcomeReg ? `<div class="reg-card"><small>Your registration number</small><strong>${esc(gate.welcomeReg)}</strong><span class="muted small">Write it down. You sign in with it.</span></div>` : '';
-  return `${regCard}<p class="gate-step">Step 1 of 3</p>
+  return `<p class="gate-step">Step 1 of 3</p>
     <h2 id="gateTitle">Your semester and level</h2>
     <p class="muted small">Choose the semester you are in now. Only that semester's courses will show.</p>
     <div class="level-grid">${semBtn('1st', 'First semester', 'Start of the session')}${semBtn('2nd', 'Second semester', 'Second half of the session')}</div>
