@@ -65,7 +65,7 @@
         <h3 id="nowCourseTitle">No class scheduled right now</h3>
         <p class="muted" id="nowTopicText">Add slots in Timetable or tap a course to start studying.</p>
         <div class="btn-row">
-          <button class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Join class</span></button>
+          <button id="joinBtn" class="btn btn-primary" onclick="startTimerFromBanner()"><svg class="icon icon-sm" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Join class</span></button>
         </div>
       </div>
 
@@ -335,5 +335,22 @@
   </div>
 
   <script src="app.js"></script>
+  <!-- Floating Ask AI bubble and Pulse GPA AI lecturer screen -->
+  <button id="askBubble" class="ask-bubble" type="button" onclick="openAskAI()">Ask AI</button>
+  <section id="askAI" class="ask-screen" hidden aria-label="Pulse GPA AI">
+    <header class="ask-head">
+      <div>
+        <strong>Pulse GPA AI</strong>
+        <small class="muted">Your lecturer. Ask about any course or topic.</small>
+      </div>
+      <button class="icon-btn" type="button" onclick="closeAskAI()" aria-label="Close">&times;</button>
+    </header>
+    <div id="askLog" class="ask-log" aria-live="polite"></div>
+    <div id="askSuggest" class="ask-suggest"></div>
+    <form id="askForm" class="ask-form" onsubmit="sendAskAI(event)">
+      <textarea id="askInput" rows="1" placeholder="Ask your lecturer…" maxlength="2000"></textarea>
+      <button id="askSend" class="btn btn-primary" type="submit">Send</button>
+    </form>
+  </section>
 </body>
 </html>

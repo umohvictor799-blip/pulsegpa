@@ -2,8 +2,13 @@
 // Long study notes need time, so the main model gets most of the 60-second function limit,
 // and a faster model is tried for the remainder. Keys never leave the server.
 const ORIGINS = ['https://pulsegpa.vercel.app', 'https://pulsegpa-umohvictor799-2492.vercel.app'];
-const MODELS = [
-  { name: 'gemini-flash-latest', timeoutMs: 38000 },
+// Quick chat questions try the lighter model first; long notes use the stronger one.
+const FAST_MODELS = [
+  { name: 'gemini-flash-lite-latest', timeoutMs: 18000 },
+  { name: 'gemini-flash-latest', timeoutMs: 25000 }
+];
+const NOTE_MODELS = [
+  { name: 'gemini-flash-latest', timeoutMs: 40000 },
   { name: 'gemini-flash-lite-latest', timeoutMs: 14000 }
 ];
 const webpush = require('web-push');
@@ -32,16 +37,23 @@ async function notifyDevice(n) {
   } catch (e) { console.log('push failed:', e && e.statusCode, e && e.message); }
 }
 
-async function callModel(model, prompt, key, timeoutMs) {
-  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+async function postModel(model, body, key, timeoutMs) {
+  return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { maxOutputTokens: 12000, temperature: 0.4 }
-    }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs)
   });
+}
+
+async function callModel(model, prompt, key, timeoutMs, maxTokens) {
+  // thinkingBudget 0 skips the hidden reasoning step, which is the main source of delay.
+  const base = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4 } };
+  let r = await postModel(model, Object.assign({}, base, { generationConfig: Object.assign({}, base.generationConfig, { thinkingConfig: { thinkingBudget: 0 } }) }), key, timeoutMs);
+  if (r.status === 400) {
+    // Some models reject thinkingConfig; retry once without it.
+    r = await postModel(model, base, key, timeoutMs);
+  }
   if (!r.ok) {
     let msg = '';
     try { msg = (await r.json()).error.message; } catch (e) { /* no body */ }
@@ -55,13 +67,15 @@ async function callModel(model, prompt, key, timeoutMs) {
   return text;
 }
 
-async function getText(prompt, json) {
+async function getText(prompt, json, fast) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY is not set on the server');
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
+  const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
+  const maxTokens = (fast && !json) ? 2048 : 12000;
   let lastError = null;
-  for (const m of MODELS) {
-    try { return await callModel(m.name, full, key, m.timeoutMs); }
+  for (const m of list) {
+    try { return await callModel(m.name, full, key, m.timeoutMs, maxTokens); }
     catch (e) { lastError = e; console.log('ai attempt failed:', e && e.message); }
   }
   throw lastError;
@@ -89,12 +103,12 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
-  const { prompt, json, notify } = req.body || {};
+  const { prompt, json, notify, fast } = req.body || {};
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) {
     return res.status(400).json({ error: 'prompt' });
   }
   try {
-    const text = await getText(prompt, !!json);
+    const text = await getText(prompt, !!json, !!fast);
     let out;
     if (json) {
       try { out = { json: parseJsonReply(text) }; }

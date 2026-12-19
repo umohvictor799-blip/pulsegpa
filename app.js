@@ -699,7 +699,7 @@ function getCap(name) {
 let sampleCap = null;
 const sampleReady = getCap('sample').then(s => { sampleCap = s || null; return sampleCap; }, () => null);
 
-async function callGemini(prompt, asJson, notify) {
+async function callGemini(prompt, asJson, notify, fast) {
   if (testLocked() && !testMarking) throw Object.assign(new Error('locked'), { code: 'locked' });
   const sample = sampleCap || await sampleReady;
   if (sample) {
@@ -709,13 +709,13 @@ async function callGemini(prompt, asJson, notify) {
     if (!text) throw new Error('empty');
     return text;
   }
-  return serverAi(prompt, asJson, notify);
+  return serverAi(prompt, asJson, notify, fast);
 }
-async function serverAi(prompt, asJson, notify) {
+async function serverAi(prompt, asJson, notify, fast) {
   if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
   let res;
   try {
-    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson, notify: notify || null }) });
+    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson, notify: notify || null, fast: !!fast }) });
   } catch (e) { throw new Error('nokey'); }
   if (res.status === 503 || res.status === 404) throw new Error('nokey');
   if (!res.ok) throw new Error('http ' + res.status);
@@ -773,27 +773,34 @@ function updateDashboard() {
 }
 
 function updateNowBanner() {
-  const now = new Date();
-  const dayName = DAYS[now.getDay() === 0 ? 6 : now.getDay() - 1];
-  const hhmm = now.toTimeString().slice(0, 5);
-  const todaySlots = state.timetable.filter(s => s.day === dayName).sort((a, b) => a.start.localeCompare(b.start));
-  const current = todaySlots.find(s => hhmm >= s.start && hhmm <= s.end) || todaySlots.find(s => s.start > hhmm) || todaySlots[0];
-  if (!current) {
-    document.getElementById('nowBadge').textContent = 'FREE PERIOD';
-    document.getElementById('nowTimeRange').textContent = dayName;
-    document.getElementById('nowCourseTitle').textContent = 'No class scheduled today';
-    document.getElementById('nowTopicText').textContent = 'Add slots in the Schedule tab or pick a course to study.';
+  const now = lagosNow();
+  const live = liveSlot();
+  const todays = state.timetable.filter(s => s.day === now.day && s.end > now.hhmm).sort((a, b) => a.start.localeCompare(b.start));
+  const joinBtn = document.getElementById('joinBtn');
+  if (!live && !todays.length) {
+    document.getElementById('nowBadge').textContent = 'NO CLASS TODAY';
+    document.getElementById('nowTimeRange').textContent = now.day;
+    document.getElementById('nowCourseTitle').textContent = 'No class available at the moment';
+    document.getElementById('nowTopicText').textContent = 'Your timetable shows here when a class is coming up.';
+    if (joinBtn) joinBtn.style.display = 'none';
     window._bannerSlot = null;
     return;
   }
-  const course = findCourse(current.code) || COURSES[0];
-  const isNow = hhmm >= current.start && hhmm <= current.end;
-  document.getElementById('nowBadge').textContent = isNow ? 'NOW STUDYING' : 'UP NEXT';
-  document.getElementById('nowTimeRange').textContent = `Week ${Math.min(12, (getCourseProg(course.code).lectureNo || 0) + 1)} • ${current.day} • ${current.start}–${current.end}`;
-  document.getElementById('nowCourseTitle').textContent = `${course.code} — ${course.title}`;
-  const topic = current.topic || nextLectureTopic(course.code);
-  document.getElementById('nowTopicText').textContent = topic;
-  window._bannerSlot = { course, topic };
+  const slot = live || todays[0];
+  const course = findCourse(slot.code) || COURSES[0];
+  const topic = slot.topic || nextLectureTopic(course.code);
+  document.getElementById('nowBadge').textContent = live ? 'CLASS IS ONLINE' : 'UP NEXT';
+  document.getElementById('nowTimeRange').textContent = `Week ${Math.min(12, (getCourseProg(course.code).lectureNo || 0) + 1)} • ${slot.day} • ${slot.start}–${slot.end}`;
+  if (live) {
+    document.getElementById('nowCourseTitle').textContent = `${course.code} — ${course.title}`;
+    document.getElementById('nowTopicText').textContent = topic;
+    window._bannerSlot = { course, topic };
+  } else {
+    document.getElementById('nowCourseTitle').textContent = 'No class available at the moment';
+    document.getElementById('nowTopicText').textContent = `Next: ${course.code} at ${slot.start}`;
+    window._bannerSlot = null;
+  }
+  if (joinBtn) joinBtn.style.display = live ? '' : 'none';
 }
 
 
@@ -1219,6 +1226,7 @@ function renderTimetable() {
     `<button class="chip ${d === activeDay ? 'active' : ''}" onclick="activeDay='${d}';renderTimetable();">${d}</button>`
   ).join('');
   const slots = state.timetable.filter(s => s.day === activeDay).sort((a, b) => a.start.localeCompare(b.start));
+  const liveNow = liveSlot();
   document.getElementById('timetableList').innerHTML = slots.length ? slots.map(s => {
     const c = findCourse(s.code) || { code: s.code, title: s.code, level: '', sem: '', units: 0 };
     const topic = s.topic || topicFor(c, state.activeWeek);
@@ -1229,7 +1237,9 @@ function renderTimetable() {
       </div>
       <div class="course-title" style="margin-top:6px;">${esc(c.code)} — ${esc(c.title)}</div>
       <div class="muted small">${esc(topic)}</div>
-      <button class="btn btn-primary btn-sm full" style="margin-top:10px;" onclick="startSlot(${s.id})">Join class</button>
+      ${liveNow && liveNow.id === s.id
+        ? `<button class="btn btn-primary btn-sm full" style="margin-top:10px;" onclick="startSlot(${s.id})">Join class</button>`
+        : `<div class="muted small" style="margin-top:10px;">No class available at the moment. Starts at ${s.start}.</div>`}
     </div>`;
   }).join('') : `<div class="glass muted">No classes scheduled for ${activeDay}. Tap "+ Add Slot" to add one.</div>`;
 }
@@ -1475,10 +1485,13 @@ function saveSubToServer(sub) {
 
 function startSlot(id) {
   const slot = state.timetable.find(x => x.id === id);
-  if (slot) startClass(slot.code, slot.topic || '');
+  const live = liveSlot();
+  if (!slot || !live || live.id !== id) return flash('No class available at the moment.');
+  startClass(slot.code, slot.topic || '');
 }
 function startTimerFromBanner() {
-  if (window._bannerSlot) startClass(window._bannerSlot.course.code, window._bannerSlot.topic);
+  if (!window._bannerSlot) return flash('No class available at the moment.');
+  startClass(window._bannerSlot.course.code, window._bannerSlot.topic);
 }
 
 /* Course level filters: only the student's own level and carryovers. */
@@ -2175,3 +2188,85 @@ async function generateTopicNotes() {
     btn.disabled = false; btn.textContent = 'Generate notes';
   }
 }
+
+/* ---------- live class check (Lagos time) ---------- */
+function lagosNow() {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const get = t => (parts.find(p => p.type === t) || {}).value || '';
+  const wd = get('weekday').slice(0, 3).toLowerCase();
+  return { day: DAYS.find(d => d.toLowerCase() === wd) || DAYS[0], hhmm: get('hour').padStart(2, '0') + ':' + get('minute').padStart(2, '0') };
+}
+function liveSlot() {
+  const now = lagosNow();
+  return state.timetable.filter(s => s.day === now.day && now.hhmm >= s.start && now.hhmm < s.end)[0] || null;
+}
+
+/* ---------- Pulse GPA AI: a lecturer you can ask at any time (no class needed) ---------- */
+const ASK_MAX = 40;
+const ASK_PERSONA = 'You are Pulse GPA AI, a patient and friendly university lecturer for a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach the way a good lecturer does: start with the core idea, give one worked example, then ask a short check question. Keep replies under 200 words unless the student asks for more. Do not claim to see the student\'s notes, results or files.';
+let askBusy = false;
+function askHistory() { return Array.isArray(state.askChat) ? state.askChat : []; }
+function openAskAI() {
+  document.getElementById('askAI').hidden = false;
+  renderAskLog(); renderAskSuggest();
+  setTimeout(() => document.getElementById('askInput').focus(), 150);
+}
+function closeAskAI() { document.getElementById('askAI').hidden = true; }
+function renderAskSuggest() {
+  const box = document.getElementById('askSuggest');
+  if (askHistory().length) { box.innerHTML = ''; return; }
+  const qs = ['What should I study first today?', 'Explain the main idea of my next lecture', 'Give me three quick practice questions'];
+  box.innerHTML = qs.map(q => '<button class="chip" type="button">' + esc(q) + '</button>').join('');
+}
+function renderAskLog() {
+  const log = document.getElementById('askLog');
+  const hist = askHistory();
+  const items = hist.length ? hist : [{ role: 'ai', text: "Hello, I'm Pulse GPA AI, your lecturer. Ask me about any course, topic or lecture, and I will explain it step by step." }];
+  log.innerHTML = '';
+  items.forEach(m => {
+    const d = document.createElement('div');
+    d.className = 'ask-msg ' + (m.role === 'user' ? 'user' : 'ai');
+    d.textContent = m.text;
+    log.appendChild(d);
+  });
+  log.scrollTop = log.scrollHeight;
+}
+function sendAskAI(e) {
+  e.preventDefault();
+  const input = document.getElementById('askInput');
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = '';
+  askSend(q);
+}
+async function askSend(q) {
+  if (askBusy) return;
+  askBusy = true;
+  const send = document.getElementById('askSend');
+  send.disabled = true;
+  state.askChat = askHistory().concat([{ role: 'user', text: q }]).slice(-ASK_MAX);
+  renderAskLog(); renderAskSuggest();
+  const log = document.getElementById('askLog');
+  const wait = document.createElement('div'); wait.className = 'ask-msg ai muted'; wait.textContent = 'Pulse GPA AI is typing…'; log.appendChild(wait); log.scrollTop = log.scrollHeight;
+  const courses = myCourses().map(c => c.code + ' ' + c.title).join('; ') || 'no courses yet';
+  const convo = askHistory().filter(m => m.role !== 'err').slice(-10).map(m => (m.role === 'user' ? 'Student: ' : 'Pulse GPA AI: ') + m.text).join('\n');
+  const prompt = ASK_PERSONA + '\nThe student is taking: ' + courses + '.\n\nConversation so far:\n' + convo + '\n\nReply as Pulse GPA AI to the student\'s last message.';
+  let reply;
+  try { reply = await callGemini(prompt, false, null, true); state.askChat = askHistory().concat([{ role: 'ai', text: reply }]).slice(-ASK_MAX); }
+  catch (err) { state.askChat = askHistory().concat([{ role: 'err', text: aiError(err) }]).slice(-ASK_MAX); }
+  saveState();
+  askBusy = false; send.disabled = false;
+  renderAskLog();
+}
+function setupAskAI() {
+  const sug = document.getElementById('askSuggest');
+  if (sug) sug.addEventListener('click', e => { const b = e.target.closest('button'); if (b) askSend(b.textContent); });
+  const input = document.getElementById('askInput');
+  if (input) input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); document.getElementById('askForm').requestSubmit(); } });
+}
+function startLiveWatch() {
+  setupAskAI();
+  updateNowBanner();
+  setInterval(() => { updateNowBanner(); if (document.getElementById('timetableList')) renderTimetable(); }, 30000);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startLiveWatch); else startLiveWatch();
