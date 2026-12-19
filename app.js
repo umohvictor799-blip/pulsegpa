@@ -1202,10 +1202,11 @@ function testFormHtml(t) {
       ? 'Answer any 3 of the 5 questions. Your answers are marked as soon as you submit. Nothing else in PulseGPA is available until you finish.'
       : `Answer all ${a.items.length} questions. The exam is marked as soon as you submit. Nothing else in PulseGPA is available until you finish.`}</p></div>`;
   const body = isSession
-    ? a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong><textarea rows="5" placeholder="Write your answer" oninput="testType(${i}, this)">${esc(a.answers[i] || '')}</textarea></div>`).join('')
+    ? a.items.map((it, i) => `<div class="test-item"><div class="test-question"><span class="test-num">${i + 1}</span><p>${esc(it.q)}</p></div><div class="test-answer"><label class="test-answer-label" for="ans${i}">Your answer</label><textarea id="ans${i}" rows="5" placeholder="Type your answer here" oninput="testType(${i}, this)">${esc(a.answers[i] || '')}</textarea></div></div>`).join('')
     : a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong>${it.options.map((o, j) => {
         const L = 'ABCD'[j];
-        return `<button type="button" class="test-opt ${a.answers[i] === L ? 'on' : ''}" onclick="testPick(${i}, '${L}')">${L}. ${esc(o)}</button>`;
+        const on = a.answers[i] === L;
+        return `<button type="button" role="checkbox" aria-checked="${on}" class="test-opt ${on ? 'on' : ''}" onclick="testPick(${i}, '${L}')"><span class="tick-box">${on ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span><span>${L}. ${esc(o)}</span></button>`;
       }).join('')}</div>`).join('');
   return `<div class="test-wrap">${head}${body}<div class="test-foot"><button id="testSubmit" class="btn btn-primary full" onclick="${isSession ? 'submitSessionTest()' : 'submitFinalExam()'}">Submit</button></div></div>`;
 }
@@ -2925,6 +2926,7 @@ function openFullPage(id) {
   return el;
 }
 function closeFullPage(id) {
+  if (id === 'notePage' && noteAudio.state !== 'idle') noteListenStop();
   const el = document.getElementById(id);
   if (el) { el.hidden = true; el.innerHTML = ''; }
   syncBackBtn();
@@ -2973,11 +2975,44 @@ function openCourseNotes(code) {
   };
   goTop();
 }
+/* Listen to a note as an audiobook: read in order, pause and resume, keeps going while you walk. */
+let noteAudio = { id: null, chunks: [], i: 0, state: 'idle' };
+function noteChunks(text) {
+  const parts = String(text || '').split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+  const out = []; let cur = '';
+  parts.forEach(p => { if ((cur + ' ' + p).length > 220 && cur) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p; });
+  if (cur) out.push(cur);
+  return out;
+}
+function noteListenStatus(msg) { const el = document.getElementById('nlStatus'); if (el) el.textContent = msg; const b = document.getElementById('nlPlay'); if (b) b.textContent = noteAudio.state === 'playing' ? 'Pause' : (noteAudio.state === 'paused' ? 'Resume' : 'Listen'); }
+function noteListenSpeakNext() {
+  if (noteAudio.i >= noteAudio.chunks.length) { noteAudio.state = 'idle'; noteAudio.i = 0; noteListenStatus('Finished. Tap Listen to hear it again.'); return; }
+  const v = pickVoice();
+  const u = new SpeechSynthesisUtterance(noteAudio.chunks[noteAudio.i]);
+  if (v) u.voice = v;
+  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
+  u.onend = () => { if (noteAudio.state === 'playing') { noteAudio.i++; noteListenSpeakNext(); } };
+  u.onerror = () => { if (noteAudio.state === 'playing') { noteAudio.i++; noteListenSpeakNext(); } };
+  speechSynthesis.speak(u);
+  noteListenStatus('Reading part ' + (noteAudio.i + 1) + ' of ' + noteAudio.chunks.length);
+}
+function noteListen(id) {
+  if (!('speechSynthesis' in window)) return flash('Listening is not supported on this phone browser.');
+  if (noteAudio.id !== id) { speechSynthesis.cancel(); const n = state.notes.find(x => x.id === id); if (!n) return; noteAudio = { id, chunks: noteChunks(noteToText(n)), i: 0, state: 'idle' }; }
+  if (noteAudio.state === 'playing') { speechSynthesis.pause(); noteAudio.state = 'paused'; noteListenStatus('Paused'); return; }
+  if (noteAudio.state === 'paused') { speechSynthesis.resume(); noteAudio.state = 'playing'; noteListenStatus('Reading…'); return; }
+  speechSynthesis.cancel(); noteAudio.state = 'playing'; noteListenSpeakNext();
+}
+function noteListenStop() { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } noteAudio = { id: null, chunks: [], i: 0, state: 'idle' }; noteListenStatus('Stopped'); }
+function noteListenBar(id) {
+  return `<div class="note-listen"><button class="btn btn-primary btn-sm" id="nlPlay" type="button" onclick="noteListen(${id})">Listen</button><button class="btn btn-ghost btn-sm" type="button" onclick="noteListenStop()">Stop</button><span id="nlStatus" class="small muted">Listen to this note while you are away from the screen</span></div>`;
+}
 function openNote(id) {
   const n = state.notes.find(x => x.id === id);
   if (!n) return flash('That note is no longer saved.');
   const el = openFullPage('notePage');
   el.innerHTML = `<div class="test-wrap nb-page">
+    ${noteListenBar(id)}
     <div class="nb-bar">
       <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
     <div class="doc-wrap">${noteHtml(n)}</div>

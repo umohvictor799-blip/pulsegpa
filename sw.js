@@ -1,4 +1,4 @@
-const CACHE = 'pulsegpa-shell-v24';
+const CACHE = 'pulsegpa-shell-v25';
 const SHELL = ['./', './index.html', './style.css', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
