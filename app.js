@@ -1417,7 +1417,17 @@ function closeLecture() {
   const el = document.getElementById('lecture');
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
+/* The lecture note as it was read today, for the full-screen notes page. */
+let lecNote = null;
+function openLectureFull() {
+  if (!lecNote) return flash('The notes are not ready yet.');
+  const el = openFullPage('notePage');
+  el.onclick = null;
+  el.innerHTML = `<div class="test-wrap nb-page"><div class="doc-wrap">${noteHtml(lecNote)}</div></div>`;
+  setTimeout(goTop, 0);
+}
 function renderLecture(code, topic, note, lastTopic, error) {
+  lecNote = note ? Object.assign({ code, topic }, note) : null;
   setTimeout(goTop, 0);
   const el = openLectureShell();
   const c = findCourse(code) || { code, title: code };
@@ -1442,7 +1452,7 @@ function renderLecture(code, topic, note, lastTopic, error) {
       <p class="muted small"><strong>Where we stopped:</strong> ${lastTopic ? esc(lastTopic) : 'This is the first lecture of the course.'}</p>
     </div>
     ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
-    <div class="test-q"><strong>Lecture</strong>${body}</div>
+    <div class="test-q"><div class="lec-card-head"><strong>Lecture</strong>${note ? '<button class="btn btn-ghost btn-sm" type="button" onclick="openLectureFull()">Full screen</button>' : ''}</div>${body}</div>
     <section class="room-qa"><h3 class="room-qa-title">Ask about this lesson</h3><div id="roomQaLog" class="room-qa-log">${roomQaHtml()}</div>
       <form class="room-qa-form" onsubmit="roomAsk(event)"><input id="roomQ" type="text" maxlength="500" placeholder="Ask a question about this lesson" autocomplete="off" /><button class="btn btn-primary" type="submit" id="roomSend" ${note ? '' : 'disabled'}>Ask</button></form></section>
     <div class="test-foot lec-foot">
