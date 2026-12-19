@@ -1276,14 +1276,29 @@ function skipSessionTest() {
   const a = t.a, code = t.code;
   const answered = a.items.map((it, i) => ({ q: it.q, answered: !!(a.answers[i] || '').trim() }));
   const count = answered.filter(x => x.answered).length;
-  const q = quizState(code);
-  q.testScores.push(0);
-  getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
-  q.sessionDue = false;
   const topic = getCourseProg(code).lastTopic || '';
-  q.lastSession = { at: new Date().toDateString(), pct: 0, skipped: true, answered: count, total: a.items.length, questions: answered, topic, detail: answered.map(x => ({ q: x.q, score: 0, fb: x.answered ? 'Not marked: this session test was skipped.' : 'Not answered.' })) };
-  q.active = null;
-  saveState(); showTestLock(); renderCourseModal(code); updateDashboard(); renderCourses();
+  const record = (failed) => {
+    const q = quizState(code);
+    q.testScores.push(0);
+    getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
+    q.sessionDue = false;
+    q.lastSession = { at: new Date().toDateString(), pct: 0, skipped: true, failed, answered: count, total: a.items.length, questions: answered, topic,
+      detail: answered.map(x => ({ q: x.q, score: 0, fb: x.answered ? 'Not marked: this session test was skipped.' : 'Not answered.' })) };
+    q.active = null;
+    saveState(); showTestLock(); renderCourseModal(code); updateDashboard(); renderCourses();
+  };
+  if (count === 0) {
+    showPopup('Are you sure?', '<p>You have not answered any question. If you skip now, this session test is recorded as <strong>failed (0)</strong> in your tests grade.</p>', 'Yes', 'No')
+      .then(r => {
+        if (r !== 'ok') return;
+        record(true);
+        showPopup('Failed', '<p>You did not answer any question in this session test, so it is recorded as <strong>failed (0)</strong>.</p>' +
+          '<p class="muted small">Please review the topic before your next class' + (topic ? ': ' + esc(topic) : '') + '.</p>', 'OK', topic ? 'Read notes' : '')
+          .then(r2 => { if (r2 === 'alt' && topic) openTopicNote(code, topic); });
+      });
+    return;
+  }
+  record(false);
   const list = answered.map((x, i) => '<li>' + (i + 1) + '. ' + esc(x.q) + ' <span class="' + (x.answered ? 'g' : 'r') + '">' + (x.answered ? 'Answered' : 'Not answered') + '</span></li>').join('');
   const body = '<p>You answered <strong>' + count + ' of ' + a.items.length + '</strong> session questions for ' + esc(code) + '. This session is recorded as <strong>0</strong> in your tests grade.</p>' +
     '<ol class="pop-list">' + list + '</ol>' +
