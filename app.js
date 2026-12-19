@@ -1632,6 +1632,7 @@ function populateVoiceOptions(selected) {
 function speakWithVoice(text, voice, rate, cb) {
   if (!('speechSynthesis' in window)) return cb('unsupported');
   speechSynthesis.cancel();
+  try { speechSynthesis.resume(); } catch (e) { /* ignore */ }
   const u = new SpeechSynthesisUtterance(text);
   if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
   u.rate = rate || 0.92;
@@ -1685,28 +1686,31 @@ function lectureSpeak() {
   startKeepAlive();
   speakPart();
 }
-function speakPart() {
+function speakPart(noVoice) {
   const id = ++lecUtter;
   if (lecPos >= lecParts.length) { lecState = 'idle'; stopKeepAlive(); return setPlayerUI(); }
   if (!('speechSynthesis' in window)) { lecState = 'idle'; setPlayerUI(); return flash('Listening is not available in this browser.'); }
-  speechSynthesis.cancel();
+  try { speechSynthesis.cancel(); speechSynthesis.resume(); } catch (e) { /* ignore */ }
   const u = new SpeechSynthesisUtterance(lecParts[lecPos]);
-  const v = pickVoice();
+  const v = noVoice ? null : pickVoice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
   u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
   let started = false;
   clearTimeout(lecWatch);
   lecWatch = setTimeout(() => {
     if (id !== lecUtter || started) return;
-    speechSynthesis.cancel(); lecState = 'idle'; stopKeepAlive(); setPlayerUI();
-    flash('No sound from this voice. Choose another in Settings and test it.');
-  }, 8000);
+    try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    if (v && !noVoice) return speakPart(true); // the chosen voice is silent here: use the phone's own voice
+    lecState = 'idle'; stopKeepAlive(); setPlayerUI();
+    flash('No sound from this phone. Turn the volume up, or choose another voice in Settings and test it.');
+  }, 5000);
   u.onstart = () => { started = true; clearTimeout(lecWatch); };
   u.onend = () => { if (id !== lecUtter || lecState !== 'playing') return; lecPos++; speakPart(); };
   u.onerror = e => {
     if (id !== lecUtter) return;
     clearTimeout(lecWatch);
     if (e.error === 'interrupted' || e.error === 'canceled') return;
+    if (v && !noVoice) return speakPart(true);
     lecState = 'idle'; stopKeepAlive(); setPlayerUI();
     flash('The lecture voice stopped. Try another voice in Settings.');
   };
@@ -3022,12 +3026,17 @@ function noteChunks(text) {
 function noteListenStatus(msg) { const el = document.getElementById('nlStatus'); if (el) el.textContent = msg; const b = document.getElementById('nlPlay'); if (b) b.textContent = noteAudio.state === 'playing' ? 'Pause' : (noteAudio.state === 'paused' ? 'Resume' : 'Listen'); }
 function noteListenSpeakNext() {
   if (noteAudio.i >= noteAudio.chunks.length) { noteAudio.state = 'idle'; noteAudio.i = 0; noteListenStatus('Finished. Tap Listen to hear it again.'); return; }
-  const v = pickVoice();
+  const v = noteAudio.useDefault ? null : pickVoice();
   const u = new SpeechSynthesisUtterance(noteAudio.chunks[noteAudio.i]);
-  if (v) u.voice = v;
+  if (v) u.voice = v; else u.lang = 'en-GB';
   u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
   u.onend = () => { if (noteAudio.state === 'playing') { noteAudio.i++; noteListenSpeakNext(); } };
-  u.onerror = () => { if (noteAudio.state === 'playing') { noteAudio.i++; noteListenSpeakNext(); } };
+  u.onerror = e => {
+    if (noteAudio.state !== 'playing' || e.error === 'interrupted' || e.error === 'canceled') return;
+    if (v && !noteAudio.useDefault) { noteAudio.useDefault = true; return noteListenSpeakNext(); }
+    noteAudio.i++; noteListenSpeakNext();
+  };
+  try { speechSynthesis.resume(); } catch (e) { /* ignore */ }
   speechSynthesis.speak(u);
   noteListenStatus('Reading part ' + (noteAudio.i + 1) + ' of ' + noteAudio.chunks.length);
 }
