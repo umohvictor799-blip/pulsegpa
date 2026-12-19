@@ -1345,6 +1345,7 @@ function updateTimerUI() {
   let elapsed = state.timer.elapsedBefore || 0;
   if (state.timer.running && state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
   island.hidden = !state.timer.running;
+  document.body.classList.toggle('timer-on', !!state.timer.running);
   document.getElementById('islandClock').textContent = formatTime(elapsed);
   document.getElementById('islandCourse').textContent = (state.timer.code || 'Class') + (state.timer.topic ? ' · ' + state.timer.topic : '');
 }
@@ -1387,8 +1388,9 @@ async function startClass(code, topic, mode) {
   saveState(); updateTimerUI(); updateDashboard(); renderCourses();
   renderLecture(code, t, null, lastTopic);
   try {
-    const note = await buildNote(code, t, 'standard');
-    saveNote(code, t, note);
+    const old = state.notes.find(n => n.code === code && n.topic === t && Array.isArray(n.sections) && n.sections.length);
+    const note = old || await buildNote(code, t, 'standard');
+    if (!old) saveNote(code, t, note);
     renderLecture(code, t, note, lastTopic);
   } catch (err) {
     renderLecture(code, t, null, lastTopic, aiError(err));
@@ -2068,8 +2070,8 @@ const NOTE_STYLES = {
   qa: 'Write each subtopic as a clear explanation, and make its example a likely exam question with a full model answer.'
 };
 const NOTE_DETAIL = {
-  standard: 'Use 5 to 7 sections. Each section has 2 to 4 subtopics.',
-  indepth: 'Use 7 to 9 sections. Each section has 3 to 5 subtopics.'
+  standard: 'Use 4 sections. Each section has 2 subtopics.',
+  indepth: 'Use 5 sections. Each section has 2 to 3 subtopics.'
 };
 function noteDetailNow() { return NOTE_DETAIL[prefsNow().noteDetail] ? prefsNow().noteDetail : 'standard'; }
 
@@ -2080,11 +2082,11 @@ async function buildNote(code, topic, style) {
 ${NOTE_STYLES[style] || NOTE_STYLES.standard}
 Requirements:
 - Cover the topic fully. Order the sections from basics to advanced, so each one builds on the last.
-- Each subtopic "explanation" must be 4 to 7 full sentences: what the idea is, how it works, and why it matters. No one-line answers.
+- Each subtopic "explanation" must be 2 to 3 clear sentences: what the idea is and why it matters.
 - Define every technical term the first time it appears.
-- Each subtopic gives 3 to 5 "keyPoints" (short, specific statements) and one concrete "example" (a scenario, a worked calculation or a short illustration).
-- "keyTerms": at least 6 important terms, each with a plain meaning.
-- "reviewQuestions": 5 questions a student can answer from this note.
+- Each subtopic gives 2 "keyPoints" (short statements) and one short "example" of one or two sentences.
+- "keyTerms": 4 important terms, each with a short meaning.
+- "reviewQuestions": 3 questions a student can answer from this note.
 ${NOTE_DETAIL[noteDetailNow()]}
 Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
 Plain English. No markdown symbols, no references, no URLs.`;
@@ -2486,7 +2488,9 @@ function renderHome() {
     home.id = 'homeTop'; home.className = 'home-top';
     hdr.insertAdjacentElement('afterend', home);
   }
-  home.innerHTML = '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
+  const running = state.timer && state.timer.running;
+  home.innerHTML = (running ? '<button class="btn btn-primary full go-back-btn" type="button" onclick="goBackToClass()">Go back to ' + (state.timer.mode === 'self' ? 'your study session' : 'class (live now)') + '</button>' : '') +
+    '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
   ensureNotifButton();
 }
 
@@ -2669,13 +2673,6 @@ function maybeSeasonToast() {
   if (state.seasonKey === key) return;
   state.seasonKey = key; saveState();
   addNotice(s.title, s.text);
-  const t = document.createElement('div');
-  t.className = 'season-toast'; t.setAttribute('role', 'status');
-  t.innerHTML = '<div class="season-title"></div><p></p>';
-  t.querySelector('.season-title').textContent = s.title;
-  t.querySelector('p').textContent = s.text;
-  document.body.appendChild(t);
-  setTimeout(() => { t.classList.add('gone'); setTimeout(() => t.remove(), 600); }, 10000);
 }
 /* Notices for the main events. */
 const _stopAndLog = stopAndLogTimer;
@@ -2689,3 +2686,18 @@ const _saveNote3 = saveNote;
 saveNote = function (code, topic, note) { addNotice('Notes ready', topic || 'Your lesson notes are ready.'); return _saveNote3(code, topic, note); };
 const _submitSessionTest2 = submitSessionTest;
 submitSessionTest = async function () { const r = await _submitSessionTest2.apply(this, arguments); addNotice('Test marked', 'Your session test has been marked. Open the course to see the result.'); return r; };
+
+/* Coming back to a session that is still running: open exactly the same topic. */
+async function goBackToClass() {
+  const t = state.timer;
+  if (!t || !t.running) return flash('No class is running.');
+  const cached = state.notes.find(n => n.code === t.code && n.topic === t.topic && Array.isArray(n.sections) && n.sections.length);
+  const last = getCourseProg(t.code).lastTopic || '';
+  if (cached) return renderLecture(t.code, t.topic, cached, last);
+  renderLecture(t.code, t.topic, null, last);
+  try {
+    const note = await buildNote(t.code, t.topic, 'standard');
+    saveNote(t.code, t.topic, note);
+    renderLecture(t.code, t.topic, note, last);
+  } catch (err) { renderLecture(t.code, t.topic, null, last, aiError(err)); }
+}

@@ -649,3 +649,22 @@ html.large-text body { font-size: 1.12em; }
 .season-toast.gone { opacity: 0; transform: translateY(-12px); }
 .season-toast .season-title { font-weight: 700; font-size: 17px; margin-bottom: 4px; }
 .season-toast p { margin: 0; font-size: 14px; opacity: 0.95; }
+
+/* Timer bar: always visible at the top, never covering content */
+.island {
+  top: calc(env(safe-area-inset-top, 0px) + 8px) !important;
+  left: 12px !important; right: 12px !important; bottom: auto !important;
+  width: auto !important; max-width: none !important;
+  z-index: 960;
+  background: var(--crimson) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.45) !important;
+}
+.island-clock { font-size: 22px !important; font-weight: 700; }
+body.timer-on { padding-top: calc(env(safe-area-inset-top, 0px) + 78px); }
+body.timer-on .test-lock, body.timer-on #notifPanel, body.timer-on .ask-screen,
+body.timer-on .modal-backdrop, body.timer-on .auth-gate, body.timer-on #studyPick, body.timer-on #activityModal {
+  top: calc(env(safe-area-inset-top, 0px) + 78px) !important;
+}
+.go-back-btn { font-weight: 600; }

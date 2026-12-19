@@ -72,7 +72,7 @@ async function getText(prompt, json, fast) {
   if (!key) throw new Error('GEMINI_API_KEY is not set on the server');
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
   const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
-  const maxTokens = (fast && !json) ? 2048 : 12000;
+  const maxTokens = (fast && !json) ? 2048 : 6000;
   let lastError = null;
   for (const m of list) {
     try { return await callModel(m.name, full, key, m.timeoutMs, maxTokens); }
