@@ -264,7 +264,7 @@ function migrateRegistration() {
 }
 function refreshAll() {
   populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); renderTimetable();
-  if (document.getElementById('tab-classroom').classList.contains('active')) tgOpen();
+  if (document.getElementById('tab-classroom').classList.contains('active')) renderClassroom();
   updateNavBadges(); renderAccount();
 }
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
@@ -750,7 +750,7 @@ function switchTab(id) {
   if (id === 'courses') renderCourses();
   if (id === 'timetable') renderTimetable();
   if (id === 'notebook') renderNotebook();
-  if (id === 'classroom') tgOpen(); else tgStop();
+  if (id === 'classroom') renderClassroom();
   if (id === 'ai') {
     const cc = document.getElementById('aiCourseSelect');
     if (cc && state.cls.code) cc.value = state.cls.code;
@@ -2703,223 +2703,68 @@ async function goBackToClass() {
     renderLecture(t.code, t.topic, note, last);
   } catch (err) { renderLecture(t.code, t.topic, null, last, aiError(err)); }
 }
-/* ---------- Classroom: student-to-student chat, laid out like a messaging app ---------- */
-let tgView = 'list', tgPeer = null, tgMsgs = [], tgSince = 0, tgData = { me: null, chats: [], incoming: [], outgoing: [] }, tgTimer = null, tgTick = 0, tgSending = false;
-function tgInitial(name) { return esc(String(name || '?').trim().charAt(0).toUpperCase() || '?'); }
-function tgTime(at) {
-  if (!at) return '';
-  try { return new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+/* ---------- Classroom: class activities only. What is live, what is next, and what to prepare. ---------- */
+let clsItems = [];
+function clsSlots() {
+  return (state.timetable || []).slice().sort((a, b) => (DAYS.indexOf(a.day) - DAYS.indexOf(b.day)) || a.start.localeCompare(b.start));
 }
-function tgSignedOut() {
-  tgStop();
-  document.getElementById('tgRoot').innerHTML = `<div class="tg-empty-card glass">
-    <strong>Sign in to use the Classroom</strong>
-    <p class="muted small">Chat with classmates one-to-one. Sign in so your classroom is saved to your account.</p>
-    <button class="btn btn-primary" type="button" onclick="openGate('signin')">Sign in</button></div>`;
+function clsItem(s, live) {
+  clsItems.push({ id: s.id, code: s.code, topic: s.topic || nextLectureTopic(s.code) || '', live: !!live });
+  return clsItems.length - 1;
 }
-function tgOpen() {
-  if (!cloudUser) return tgSignedOut();
-  tgStart();
-  tgRefreshList();
+function clsEnter(i) { const it = clsItems[i]; if (it) startSlot(it.id); }
+function clsPrepare(i) {
+  const it = clsItems[i];
+  if (!it || !it.topic) return flash('No topic is planned for this class yet.');
+  openTopicNote(it.code, it.topic);
 }
-function tgStart() {
-  if (tgTimer) return;
-  tgTimer = setInterval(() => {
-    if (document.hidden) return;
-    tgTick++;
-    if (tgView === 'chat' && tgPeer && !tgSending) tgLoadMessages(false);
-    else if (tgView === 'list' && tgTick % 2 === 0) tgRefreshList();
-  }, 3000);
-}
-function tgStop() { clearInterval(tgTimer); tgTimer = null; }
-
-async function tgApi(method, query, payload) {
-  const opts = { method, credentials: 'same-origin', headers: {} };
-  if (payload) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
-  let r;
-  try { r = await fetch('/api/classroom' + (query || ''), opts); }
-  catch (e) { return { ok: false, status: 0, data: {} }; }
-  const data = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, data };
-}
-
-async function tgRefreshList() {
-  const r = await tgApi('GET', '?action=list');
-  if (r.status === 401) return tgSignedOut();
-  if (!r.ok) return;
-  tgData = r.data;
-  if (tgView === 'list') tgRenderList();
-}
-
-function tgRenderList() {
-  const root = document.getElementById('tgRoot');
+function renderClassroom() {
+  const root = document.getElementById('classRoot');
   if (!root) return;
-  const { chats, incoming, outgoing } = tgData;
-  const reqs = incoming.map(p => `<div class="tg-req">
-      <div class="tg-avatar">${tgInitial(p.fullName)}</div>
-      <div class="tg-req-text"><strong>${esc(p.fullName)}</strong><small class="muted">${esc(p.reg)} wants to chat</small></div>
-      <div class="tg-req-actions"><button class="btn btn-primary btn-sm" type="button" onclick="tgRespond(${p.linkId}, true)">Accept</button><button class="btn btn-ghost btn-sm" type="button" onclick="tgRespond(${p.linkId}, false)">Decline</button></div>
-    </div>`).join('');
-  const sent = outgoing.map(p => `<div class="tg-req waiting"><div class="tg-avatar">${tgInitial(p.fullName)}</div><div class="tg-req-text"><strong>${esc(p.fullName)}</strong><small class="muted">${esc(p.reg)} · request sent, waiting</small></div></div>`).join('');
-  const rows = chats.map(c => `<button class="tg-row" type="button" data-user="${esc(c.userId)}" data-name="${esc(c.fullName)}" data-reg="${esc(c.reg)}" data-link="${c.linkId}">
-      <div class="tg-avatar">${tgInitial(c.fullName)}</div>
-      <div class="tg-row-text"><div class="tg-row-top"><strong>${esc(c.fullName)}</strong><small class="muted">${esc(tgTime(c.at))}</small></div><small class="muted tg-preview">${c.last ? esc(c.last) : esc(c.reg || 'Say hello')}</small></div>
-    </button>`).join('');
-  const empty = !chats.length && !incoming.length && !outgoing.length
-    ? '<div class="tg-empty"><strong>No chats yet</strong><p class="muted small">Tap Add user, then enter the classmate\'s Gmail, username and reg number. They accept the request and you can start talking.</p></div>'
-    : '';
-  root.innerHTML = `<div class="tg-top">
-      <div><span class="label">CLASSROOM</span><strong class="tg-title">Chats</strong></div>
-      <button class="btn btn-primary btn-sm" type="button" onclick="openAddUser()">+ Add user</button>
-    </div>
-    <div class="tg-list">
-      ${reqs || sent ? `<div class="tg-section"><small class="muted">Requests</small>${reqs}${sent}</div>` : ''}
-      ${chats.length ? `<div class="tg-section"><small class="muted">Chats</small>${rows}</div>` : ''}
-      ${empty}
-    </div>`;
-  root.onclick = e => {
-    const row = e.target.closest('.tg-row');
-    if (row) openTgChat(row.dataset.user, row.dataset.name, row.dataset.reg, Number(row.dataset.link));
-  };
-}
-
-async function tgRespond(linkId, accept) {
-  const r = await tgApi('POST', '', { action: 'respond', linkId, accept });
-  if (r.status === 401) return tgSignedOut();
-  if (!r.ok) return flash('That request could not be updated.');
-  flash(accept ? 'Chat added. You can talk now.' : 'Request declined.');
-  tgRefreshList();
-}
-
-function openTgChat(userId, name, reg, linkId) {
-  tgView = 'chat';
-  tgPeer = { userId, name, reg, linkId };
-  tgMsgs = []; tgSince = 0;
-  tgRenderChat();
-  tgLoadMessages(true);
-  goTop();
-}
-function tgBackToList() {
-  tgView = 'list'; tgPeer = null; tgMsgs = [];
-  tgRefreshList();
-  tgRenderList();
-}
-
-function tgRenderChat() {
-  const root = document.getElementById('tgRoot');
-  if (!root || !tgPeer) return;
-  root.innerHTML = `<div class="tg-chat">
-      <div class="tg-top tg-chat-top">
-        <button class="tg-back" type="button" aria-label="Back to chats" onclick="tgBackToList()">&#8592;</button>
-        <div class="tg-avatar small">${tgInitial(tgPeer.name)}</div>
-        <div class="tg-peer"><strong>${esc(tgPeer.name)}</strong><small class="muted">${esc(tgPeer.reg)}</small></div>
-      </div>
-      <div id="tgMsgs" class="tg-msgs" aria-live="polite"></div>
-      <form class="tg-compose" onsubmit="tgSend(event)">
-        <textarea id="tgInput" rows="1" maxlength="1000" placeholder="Message" aria-label="Message" oninput="clsGrow(this)" onkeydown="tgKey(event)"></textarea>
-        <button class="tg-send" id="btnTgSend" type="submit" aria-label="Send">&#10148;</button>
-      </form>
-    </div>`;
-  tgPaint(true);
-}
-function tgPaint(force) {
-  const box = document.getElementById('tgMsgs');
-  if (!box) return;
-  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
-  box.innerHTML = tgMsgs.length
-    ? tgMsgs.map(m => `<div class="tg-bub-row${m.mine ? ' mine' : ''}"><div class="tg-bub${m.mine ? ' mine' : ''}">${esc(m.body)}<small class="tg-bub-time">${esc(tgTime(m.at))}</small></div></div>`).join('')
-    : '<div class="tg-empty small muted">No messages yet. Say hello.</div>';
-  if (force || near) box.scrollTop = box.scrollHeight;
-}
-async function tgLoadMessages(full) {
-  if (!tgPeer) return;
-  const peer = tgPeer.userId;
-  const r = await tgApi('GET', '?action=messages&with=' + encodeURIComponent(peer) + (!full && tgSince ? '&after=' + tgSince : ''));
-  if (r.status === 401) return tgSignedOut();
-  if (r.status === 403) { flash('You are not connected to this classmate any more.'); return tgBackToList(); }
-  if (!r.ok || !tgPeer || tgPeer.userId !== peer) return;
-  const incoming = r.data.messages || [];
-  if (full) tgMsgs = incoming;
-  else {
-    const seen = new Set(tgMsgs.map(m => m.id));
-    incoming.forEach(m => { if (!seen.has(m.id)) tgMsgs.push(m); });
+  const now = lagosNow();
+  const live = liveSlot();
+  const slots = clsSlots();
+  const todays = slots.filter(s => s.day === now.day && s.end > now.hhmm);
+  const next = live || todays[0] || null;
+  clsItems = [];
+  let hero;
+  if (!next) {
+    hero = '<div class="cls-hero glass"><span class="cls-kicker">Nothing today</span><h3>No class available at the moment</h3><p class="muted small">Your timetable shows here when a class is coming up.</p></div>';
+  } else {
+    const c = findCourse(next.code) || { code: next.code, title: next.code };
+    const i = clsItem(next, !!live);
+    hero = `<div class="cls-hero glass">
+      <span class="cls-kicker">${live ? 'Live now' : 'Up next'} · ${esc(next.day)} · ${esc(next.start)}–${esc(next.end)}</span>
+      <h3>${esc(c.code)} — ${esc(c.title)}</h3>
+      <p class="small"><strong>Today:</strong> ${esc(clsItems[i].topic || 'Topic to be confirmed')}</p>
+      <p class="muted small">${live ? 'The class has started. Enter when you are ready.' : 'Prepare the topic before the class starts.'}</p>
+      <div class="cls-actions">
+        ${live ? `<button class="btn btn-primary" type="button" onclick="clsEnter(${i})">Enter class</button>` : ''}
+        <button class="btn ${live ? 'btn-ghost' : 'btn-primary'}" type="button" onclick="clsPrepare(${i})">Prepare notes</button>
+      </div></div>`;
   }
-  if (tgMsgs.length > 300) tgMsgs = tgMsgs.slice(-300);
-  tgSince = tgMsgs.length ? tgMsgs[tgMsgs.length - 1].id : 0;
-  if (full || incoming.length) tgPaint(full);
+  const days = DAYS.map(d => {
+    const list = slots.filter(s => s.day === d);
+    if (!list.length) return '';
+    return `<div class="cls-day"><div class="cls-day-title">${d}</div>${list.map(s => {
+      const c = findCourse(s.code) || { code: s.code, title: s.code };
+      const isLive = !!(live && live.id === s.id);
+      const ended = d === now.day && s.end <= now.hhmm;
+      const i = clsItem(s, isLive);
+      const badge = isLive ? '<span class="badge badge-crimson">Live now</span>' : ended ? '<span class="badge">Ended</span>' : '<span class="badge">Upcoming</span>';
+      const act = isLive
+        ? `<button class="btn btn-primary btn-sm" type="button" onclick="clsEnter(${i})">Enter</button>`
+        : `<button class="btn btn-ghost btn-sm" type="button" onclick="clsPrepare(${i})">Prepare</button>`;
+      return `<div class="cls-row"><div class="cls-time"><strong>${esc(s.start)}</strong><small>${esc(s.end)}</small></div>
+        <div class="cls-main"><div class="cls-course">${esc(c.code)} — ${esc(c.title)}</div><div class="muted small">${esc(clsItems[i].topic)}</div>${badge}</div>
+        <div class="cls-act">${act}</div></div>`;
+    }).join('')}</div>`;
+  }).join('');
+  root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
+    ${hero}
+    <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>`;
 }
-function tgKey(e) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
-}
-async function tgSend(e) {
-  e.preventDefault();
-  if (!tgPeer || tgSending) return;
-  const input = document.getElementById('tgInput');
-  const text = (input.value || '').trim();
-  if (!text) return;
-  const peer = tgPeer.userId;
-  tgSending = true;
-  const btn = document.getElementById('btnTgSend'); if (btn) btn.disabled = true;
-  const r = await tgApi('POST', '', { action: 'send', to: peer, body: text });
-  tgSending = false; if (btn) btn.disabled = false;
-  if (r.status === 401) return tgSignedOut();
-  if (r.status === 403) { flash('You are not connected to this classmate any more.'); return tgBackToList(); }
-  if (r.status === 429) return flash('Give it a few seconds, then send again.');
-  if (!r.ok) return flash('Message not sent. Try again.');
-  input.value = ''; clsGrow(input);
-  if (tgPeer && tgPeer.userId === peer && r.data.message) { tgMsgs.push(r.data.message); tgSince = Math.max(tgSince, r.data.message.id); tgPaint(true); }
-  input.focus();
-}
-
-/* Add user: Gmail, username and reg number. All three must match the account. */
-function openAddUser() {
-  const el = openFullPage('addUser');
-  el.innerHTML = `<div class="test-wrap tg-add">
-    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" onclick="closeFullPage('addUser')">Cancel</button><span class="nb-bar-title">Add user</span></div>
-    <h2 class="nb-h">Send a chat request</h2>
-    <p class="muted small">Enter the classmate's details exactly as they signed up. They get the request and can accept it.</p>
-    <form id="addUserForm" class="tg-add-form" onsubmit="submitAddUser(event)">
-      <label class="small">Gmail address<input id="auEmail" type="email" autocomplete="off" placeholder="name@gmail.com" required /></label>
-      <label class="small">Username<input id="auName" type="text" autocomplete="off" maxlength="60" placeholder="Their full name as signed up" required /></label>
-      <label class="small">Reg number<input id="auReg" type="text" autocomplete="off" maxlength="20" placeholder="025/CYB/001" required /></label>
-      <p id="auMsg" class="small r" role="alert"></p>
-      <button class="btn btn-primary" id="auSend" type="submit">Send request</button>
-    </form>
-  </div>`;
-  goTop();
-  setTimeout(() => { const i = document.getElementById('auEmail'); if (i) i.focus(); }, 150);
-}
-async function submitAddUser(e) {
-  e.preventDefault();
-  const msg = document.getElementById('auMsg');
-  const btn = document.getElementById('auSend');
-  const payload = {
-    action: 'request',
-    email: document.getElementById('auEmail').value.trim(),
-    username: document.getElementById('auName').value.trim(),
-    regNo: document.getElementById('auReg').value.trim(),
-  };
-  btn.disabled = true; msg.textContent = '';
-  const r = await tgApi('POST', '', payload);
-  btn.disabled = false;
-  if (r.status === 401) return tgSignedOut();
-  if (r.ok) {
-    closeFullPage('addUser');
-    flash('Request sent to ' + (r.data.name || 'your classmate') + '. They will see it in their Classroom.');
-    tgRefreshList();
-    return;
-  }
-  const errs = {
-    gmail: 'Use a Gmail address (name@gmail.com).',
-    username: 'Enter the username as it was signed up.',
-    reg: 'Enter the reg number, for example 025/CYB/001.',
-    not_found: 'No account matches those three details. Check the Gmail, username and reg number exactly as they signed up.',
-    self: 'That is your own account.',
-    already: 'You are already chatting with this classmate.',
-    pending: 'A request to this classmate is already waiting.',
-  };
-  msg.textContent = errs[r.data && r.data.error] || 'The request could not be sent. Try again.';
-}
+setInterval(() => { const tab = document.getElementById('tab-classroom'); if (tab && tab.classList.contains('active')) renderClassroom(); }, 30000);
 
 /* ===================== Pages open at the top; full-screen pages ===================== */
 function goTop() {
@@ -2944,7 +2789,7 @@ function closeFullPage(id) {
   syncBackBtn();
 }
 /* Back button: shows on the full-screen pages that can be left, and closes the one on top. */
-const BACK_IDS = ['lecture', 'notePage', 'courseNotes', 'addUser', 'studyPick', 'notifPanel'];
+const BACK_IDS = ['lecture', 'notePage', 'courseNotes', 'studyPick', 'notifPanel'];
 function topBackPage() {
   return Array.from(document.querySelectorAll('.test-lock:not([hidden])')).filter(el => BACK_IDS.includes(el.id)).pop() || null;
 }
@@ -2976,7 +2821,7 @@ function openCourseNotes(code) {
   const c = findCourse(code) || { code: code || '', title: code ? code : 'General notes' };
   const notes = state.notes.filter(n => n.code === code);
   el.innerHTML = `<div class="test-wrap nb-page">
-    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" onclick="closeFullPage('courseNotes')">Back to notes</button><span class="nb-bar-title">${esc(c.code)}</span></div>
+    <div class="nb-bar"><span class="nb-bar-title">${esc(c.code)}</span></div>
     <h2 class="nb-h">${esc(c.title)}</h2>
     <p class="muted small">${notes.length} saved note${notes.length === 1 ? '' : 's'}. Tap a note to read it and ask about it.</p>
     <div class="nb-list">${notes.map(n => `<button class="nb-row" type="button" data-note-id="${n.id}"><strong>${esc(n.topic)}</strong><small class="muted">${esc(noteTime(n))}</small></button>`).join('') || '<div class="glass muted">No notes in this course yet.</div>'}</div>
@@ -2992,7 +2837,7 @@ function openNote(id) {
   if (!n) return flash('That note is no longer saved.');
   const el = openFullPage('notePage');
   el.innerHTML = `<div class="test-wrap nb-page">
-    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" data-back="${esc(n.code)}">Back</button>
+    <div class="nb-bar">
       <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
     <div class="doc-wrap">${noteHtml(n)}</div>
     <section class="room-qa nb-qa"><h3 class="room-qa-title">Ask about this note</h3>
@@ -3115,7 +2960,7 @@ setInterval(syncAskBubble, 300);
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupAskBubble); else setupAskBubble();
 document.addEventListener('visibilitychange', () => {
   const tab = document.getElementById('tab-classroom');
-  if (!document.hidden && tab && tab.classList.contains('active')) { if (tgView === 'chat') tgLoadMessages(false); else tgRefreshList(); }
+  if (!document.hidden && tab && tab.classList.contains('active')) renderClassroom();
 });
 
 if ('speechSynthesis' in window) speechSynthesis.addEventListener('voiceschanged', () => populateVoiceOptions(prefsNow().voiceName));

@@ -758,11 +758,12 @@ body { font-size: 14px; line-height: 1.45; }
 .switch input:disabled + .slider { opacity:.45; cursor:not-allowed; }
 
 /* Back button on full-screen pages (top left, clear of the timer pill) */
-.back-btn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 2px); left: 4px; z-index: 961; width: 44px; height: 40px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: #fff; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.back-btn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); left: 4px; z-index: 961; width: 44px; height: 40px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: #fff; display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .back-btn:active { background: rgba(255,255,255,.08); }
 .back-btn[hidden] { display: none; }
 .back-btn svg { width: 28px; height: 28px; }
-body.has-back .test-lock { padding-top: calc(env(safe-area-inset-top, 0px) + 46px) !important; }
+body.has-back .test-lock { padding-top: calc(env(safe-area-inset-top, 0px) + 6px) !important; }
+body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 
 /* Timer pill: its own layer so it stays pinned to the top on phones */
 
@@ -772,3 +773,29 @@ body.has-back .test-lock { padding-top: calc(env(safe-area-inset-top, 0px) + 46p
 
 /* Lecture notes: header row with the full-screen button */
 .lec-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+/* Ask AI send: an icon */
+.ask-send { width: 46px; min-width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border-radius: 14px; }
+.ask-send svg { width: 20px; height: 20px; }
+
+/* Classroom: class activities only */
+.cls-room { display: flex; flex-direction: column; gap: 14px; padding-bottom: 12px; }
+.cls-head h2 { margin: 0 0 2px; font-size: 18px; }
+.cls-hero { padding: 16px; border-radius: 16px; display: flex; flex-direction: column; gap: 6px; }
+.cls-hero h3 { margin: 2px 0 0; font-size: 16px; }
+.cls-kicker { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--crimson); }
+.cls-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.cls-list { display: flex; flex-direction: column; gap: 10px; }
+.cls-list-title { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.cls-day { display: flex; flex-direction: column; gap: 8px; }
+.cls-day-title { font-size: 13px; font-weight: 700; color: var(--muted); }
+.cls-row { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px; align-items: center; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: rgba(255,255,255,.03); }
+.cls-time { display: flex; flex-direction: column; font-size: 13px; }
+.cls-time small { color: var(--muted); }
+.cls-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cls-course { font-weight: 600; font-size: 13.5px; }
+.cls-main .badge { align-self: flex-start; margin-top: 4px; }
+.cls-act { flex: none; }
+
+.cls-head { display: block; text-align: left; }
+.cls-head p { margin: 2px 0 0; }

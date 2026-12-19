@@ -164,7 +164,7 @@
     <!-- TAB: TIMER -->
     <!-- TAB: CLASSROOM -->
     <section id="tab-classroom" class="tab-panel">
-      <div id="tgRoot" class="tg"></div>
+      <div id="classRoot" class="cls-room"></div>
     </section>
 
   </main>
@@ -330,7 +330,7 @@
     <div id="askSuggest" class="ask-suggest"></div>
     <form id="askForm" class="ask-form" onsubmit="sendAskAI(event)">
       <textarea id="askInput" rows="1" placeholder="Ask your lecturer…" maxlength="2000"></textarea>
-      <button id="askSend" class="btn btn-primary" type="submit">Send</button>
+      <button id="askSend" class="btn btn-primary ask-send" type="submit" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
     </form>
   </section>
 </body>
