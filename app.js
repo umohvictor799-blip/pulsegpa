@@ -177,7 +177,8 @@ async function flushDb() {
       method: 'PUT', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     });
-    if (r.status === 401) { cloudUser = null; dbLive = false; renderAccount(); flash('You were signed out. Your data is still saved on this device.'); }
+    // A session that has ended only pauses cloud saving. The user signs out themselves.
+    if (r.status === 401) { dbLive = false; dbDirty = true; }
     else if (!r.ok) throw new Error('save');
   } catch {
     ok = false;
@@ -209,16 +210,21 @@ async function apiCall(action, method, payload) {
   if (res.status === 0 && (opts.method === 'GET')) res = await attempt();
   return res;
 }
+/* The account last signed in on this phone, so a reload still shows it. */
+function saveAccount(u) { try { localStorage.setItem('pulsegpa_account', JSON.stringify({ email: u.email, name: u.name || '', regNo: u.regNo || '' })); } catch {} }
+function loadAccount() { try { return JSON.parse(localStorage.getItem('pulsegpa_account') || 'null'); } catch { return null; } }
 /* Attach this device to the signed-in account: take the newer copy, or upload this device's data. */
 async function startCloud(user) {
   if (state.owner && state.owner !== user.email) {
-    // Another account used this device: its data must not mix into this account.
+    // Another account used this device: keep its data as a backup on this phone, so nothing is lost or mixed.
+    try { localStorage.setItem('pulsegpa_prev_' + state.owner, JSON.stringify(state)); } catch {}
     state = clone(defaultState);
     try { localStorage.removeItem('pulsegpa_v2'); } catch {}
   }
   cloudUser = user;
+  saveAccount(user);
   const remote = await apiCall('state');
-  if (!remote.ok) { cloudUser = null; renderAccount(); return; }
+  if (!remote.ok) { dbLive = false; renderAccount(); return; }
   dbLive = true;
   const rs = remote.data;
   if (rs.state && (rs.savedAt || 0) > (state.savedAt || 0)) {
@@ -243,8 +249,10 @@ async function initCloudSync() {
   migrateRegistration();
   const me = await apiCall('me');
   if (me.ok && me.data.user) return startCloud(me.data.user);
-  if (me.status === 401) { cloudUser = null; renderAccount(); openGate('signin'); return; }
-  renderAccount(); // server not reachable: keep working on this device
+  // Session ended or server not reachable: keep the account shown and the data on this phone. No sign-in prompt.
+  if (!cloudUser) cloudUser = loadAccount();
+  dbLive = false;
+  renderAccount();
 }
 
 const ACCOUNT_ERRORS = {
@@ -462,7 +470,7 @@ async function accountSignOut() {
   await apiCall('logout', 'POST');
   cloudUser = null; dbLive = false; clearTimeout(dbTimer); dbDirty = false;
   state = clone(defaultState);
-  try { localStorage.removeItem('pulsegpa_v2'); } catch {}
+  try { localStorage.removeItem('pulsegpa_v2'); localStorage.removeItem('pulsegpa_account'); } catch {}
   idbDel('state').catch(() => {});
   location.reload();
 }
