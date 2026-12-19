@@ -761,6 +761,7 @@ function switchTab(id) {
 }
 
 function updateDashboard() {
+  renderHome();
   const { cgpa, totalUnits, totalHours } = calcCgpa();
   document.getElementById('dashCgpa').textContent = cgpa.toFixed(2);
   document.getElementById('dashUnits').textContent = totalUnits;
@@ -1352,21 +1353,24 @@ function stopAndLogTimer() {
   let elapsed = state.timer.elapsedBefore || 0;
   if (state.timer.startTime) elapsed += Math.floor((Date.now() - state.timer.startTime) / 1000);
   const code = state.timer.code, topic = state.timer.topic;
+  const selfStudy = state.timer.mode === 'self';
   const mins = Math.max(0, Math.round(elapsed / 60));
   if (code) {
     const p = getCourseProg(code);
     p.minutes += mins;
-    p.lectureNo = (p.lectureNo || 0) + 1;
-    p.lastTopic = topic || p.lastTopic || '';
+    if (!selfStudy) {
+      p.lectureNo = (p.lectureNo || 0) + 1;
+      p.lastTopic = topic || p.lastTopic || '';
+    }
   }
   state.timer = { running: false, startTime: null, elapsedBefore: 0, code: '', topic: '' };
   saveState(); updateTimerUI(); updateDashboard(); renderCourses();
   closeLecture();
   flash(`Class ended. ${mins} min logged${code ? ' to ' + code : ''}.`);
-  if (code && findCourse(code)) startSessionTest(code);
+  if (!selfStudy && code && findCourse(code)) startSessionTest(code);
 }
 /* Starting a class: check in, start the timer, and the AI lecturer teaches the next topic in the week plan. */
-async function startClass(code, topic) {
+async function startClass(code, topic, mode) {
   const c = findCourse(code);
   if (!c) return;
   if (testLocked()) return showTestLock();
@@ -1374,8 +1378,10 @@ async function startClass(code, topic) {
   const p = getCourseProg(code);
   const t = topic || nextLectureTopic(code);
   const lastTopic = p.lastTopic || '';
-  if (!p.attDates.includes(new Date().toDateString())) checkInAttendance(code);
-  state.timer = { running: true, startTime: Date.now(), elapsedBefore: 0, code, topic: t };
+  const selfMode = mode === 'self';
+  if (!selfMode && !p.attDates.includes(new Date().toDateString())) checkInAttendance(code);
+  roomQa = [];
+  state.timer = { running: true, startTime: Date.now(), elapsedBefore: 0, code, topic: t, mode: selfMode ? 'self' : 'class' };
   setCurrentTopic(code, t);
   saveState(); updateTimerUI(); updateDashboard(); renderCourses();
   renderLecture(code, t, null, lastTopic);
@@ -1423,18 +1429,23 @@ function renderLecture(code, topic, note, lastTopic, error) {
   if (error) body = `<p class="r small">${esc(error)}</p>`;
   if (note) {
     outline = note.sections.map((s, i) => `<li><strong>${i + 1}. ${esc(s.heading)}</strong><ul>${(s.subtopics || []).map(t => `<li>${esc(t.heading)}</li>`).join('')}</ul></li>`).join('');
-    body = note.sections.map(s => `<h3>${esc(s.heading)}</h3><p>${esc(s.explanation)}</p>` + (s.subtopics || []).map(t =>
-      `<h4>${esc(t.heading)}</h4><p>${esc(t.explanation)}</p>${t.example ? `<p class="muted small"><strong>Example.</strong> ${esc(t.example)}</p>` : ''}`).join('')).join('');
+    body = `<article class="doc-page">
+      <header class="doc-head"><div class="doc-kicker">${esc(c.code)} · ${esc(c.title)}</div><h1>${esc(topic)}</h1><div class="doc-meta">Week ${week} · ${day} · ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</div></header>
+      ${note.sections.map((s, i) => `<section class="doc-sec"><h2>${i + 1}. ${esc(s.heading)}</h2><p>${esc(s.explanation)}</p>` + (s.subtopics || []).map((t, j) =>
+        `<h3>${i + 1}.${j + 1} ${esc(t.heading)}</h3><p>${esc(t.explanation)}</p>${t.example ? `<blockquote class="doc-ex"><strong>Worked example.</strong> ${esc(t.example)}</blockquote>` : ''}`).join('') + '</section>').join('')}
+      <footer class="doc-foot">Pulse GPA · ${esc(c.code)} · Study notes</footer></article>`;
     lecScript = lectureScript(code, topic, note);
   }
   el.innerHTML = `<div class="test-wrap">
-    <div class="test-head"><span class="badge badge-green">Week ${week} • ${day}</span>
+    <div class="test-head"><span class="badge badge-green">${state.timer.mode === 'self' ? 'Study room' : 'Week ' + week + ' • ' + day}</span>
       <h2>${esc(c.code)} · ${esc(c.title)}</h2>
       <p class="small"><strong>Today:</strong> ${esc(topic)}</p>
       <p class="muted small"><strong>Where we stopped:</strong> ${lastTopic ? esc(lastTopic) : 'This is the first lecture of the course.'}</p>
     </div>
     ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
     <div class="test-q"><strong>Lecture</strong>${body}</div>
+    <section class="room-qa"><h3 class="room-qa-title">Ask about this lesson</h3><div id="roomQaLog" class="room-qa-log">${roomQaHtml()}</div>
+      <form class="room-qa-form" onsubmit="roomAsk(event)"><input id="roomQ" type="text" maxlength="500" placeholder="Ask a question about this lesson" autocomplete="off" /><button class="btn btn-primary" type="submit" id="roomSend" ${note ? '' : 'disabled'}>Ask</button></form></section>
     <div class="test-foot lec-foot">
       <div class="lec-player">
         <button class="btn btn-ghost" type="button" onclick="lecSkip(-1)" ${note ? '' : 'disabled'}>Back</button>
@@ -2309,6 +2320,7 @@ function setupAskAI() {
 }
 function startLiveWatch() {
   setupAskAI();
+  renderHome();
   updateNowBanner();
   setInterval(() => { updateNowBanner(); if (document.getElementById('timetableList')) renderTimetable(); }, 30000);
 }
@@ -2360,3 +2372,247 @@ function weekPlanHtml() {
     return `<div class="glass" style="margin-bottom:12px;"><div class="course-title">${esc(c.code)} — ${esc(c.title)}</div><div class="muted small" style="margin-bottom:6px;">${c.level}L · ${c.sem} semester</div>${rows}</div>`;
   }).join('');
 }
+
+/* ---------- Study room: learn on your own any time ---------- */
+let roomQa = [];
+function roomQaHtml() {
+  return roomQa.map(m => '<div class="ask-msg ' + (m.role === 'user' ? 'user' : 'ai') + '">' + esc(m.text) + '</div>').join('');
+}
+async function roomAsk(e) {
+  e.preventDefault();
+  const input = document.getElementById('roomQ');
+  const q = (input.value || '').trim();
+  if (!q) return;
+  input.value = '';
+  roomQa.push({ role: 'user', text: q });
+  const sendBtn = document.getElementById('roomSend');
+  if (sendBtn) sendBtn.disabled = true;
+  const log = document.getElementById('roomQaLog');
+  if (log) log.innerHTML = roomQaHtml() + '<div class="ask-msg ai muted">Pulse GPA AI is typing…</div>';
+  const code = state.timer.code || '';
+  const c = findCourse(code) || { code, title: code };
+  const excerpt = (lecScript || '').slice(0, 3500);
+  const prompt = ASK_PERSONA + '\nThe student is in a self-study room for ' + c.code + ' ' + c.title + ', lesson "' + (state.timer.topic || '') + '". Lesson notes (excerpt): ' + excerpt + '\n\nStudent question: ' + q + '\n\nAnswer clearly and briefly, under 150 words, like a lecturer.';
+  try { roomQa.push({ role: 'ai', text: await callGemini(prompt, false, null, true) }); }
+  catch (err) { roomQa.push({ role: 'ai', text: aiError(err) }); }
+  if (sendBtn) sendBtn.disabled = false;
+  const now = document.getElementById('roomQaLog');
+  if (now) { now.innerHTML = roomQaHtml(); now.scrollTop = now.scrollHeight; }
+}
+
+function openStudyPicker() {
+  let el = document.getElementById('studyPick');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'studyPick'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  el.innerHTML = `<div class="test-wrap"><div class="test-head"><span class="badge badge-green">Study room</span><h2>What do you want to study?</h2>
+    <p class="muted small">Study on your own, any time. Your timer runs, and your notes and questions open in one place. This does not move your class plan or add a session test.</p></div>
+    <div class="study-list">${myCourses().map(c => `<button class="pick-course" type="button" onclick="studyPickCourse('${c.code}')"><b>${esc(c.code)}</b> ${esc(c.title)}</button>`).join('') || '<p class="muted">Add your courses first.</p>'}</div>
+    <div class="test-foot"><button class="btn btn-ghost" type="button" onclick="document.getElementById('studyPick').hidden=true">Close</button></div></div>`;
+}
+function studyPickCourse(code) {
+  const el = document.getElementById('studyPick');
+  el.innerHTML = `<div class="test-wrap"><div class="test-head"><span class="badge badge-green">Study room</span><h2>${esc(code)}: choose a topic</h2>
+    <p class="muted small">Pick any week from the 14-week plan.</p></div>
+    <div class="study-list">${weekPlan(code).map(w => `<button class="pick-course" type="button" onclick="studyStart('${code}',${w.week})"><b>W${w.week}</b> ${esc(w.title)}</button>`).join('')}</div>
+    <div class="test-foot"><button class="btn btn-ghost" type="button" onclick="openStudyPicker()">Back</button></div></div>`;
+}
+function studyStart(code, week) {
+  const c = findCourse(code); if (!c) return;
+  const title = weekPlan(code)[week - 1].title;
+  document.getElementById('studyPick').hidden = true;
+  startClass(code, 'Week ' + week + ': ' + title + ' (' + code + ')', 'self');
+}
+
+/* ---------- Greeting and seasonal cards (Lagos time) ---------- */
+function lagosDate() {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const g = t => Number((parts.find(p => p.type === t) || {}).value || 0);
+  return { y: g('year'), m: g('month'), d: g('day') };
+}
+function easterDate(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return { m: Math.floor((h + l - 7 * m + 114) / 31), d: ((h + l - 7 * m + 114) % 31) + 1 };
+}
+// Islamic festival dates vary by moon sighting; these are close estimates for 2026 and 2027.
+const ISLAMIC = { 2026: { ramadanStart: [2, 18], eidFitr: [3, 20], eidAdha: [5, 27] }, 2027: { ramadanStart: [2, 8], eidFitr: [3, 10], eidAdha: [5, 16] } };
+function seasonFor(now) {
+  const { y, m, d } = now, md = m * 100 + d, first = firstName();
+  const who = first ? ', ' + first : '';
+  const near = (target, span) => { const t = target[0] * 100 + target[1]; return md >= t - span && md <= t + span; };
+  if (m === 12 && d >= 10 && d <= 26) return { title: 'Merry Christmas', text: 'Wishing you a warm and restful Christmas' + who + '. Well done on the work you have put in this year.' };
+  if ((m === 12 && d >= 27) || (m === 1 && d <= 3)) return { title: 'Happy New Year', text: 'A fresh start' + who + '. Plan your semester and let Pulse GPA keep you on track.' };
+  const e = easterDate(y);
+  if (md >= e.m * 100 + e.d - 2 && md <= e.m * 100 + e.d + 1) return { title: 'Happy Easter', text: 'Happy Easter' + who + '. Enjoy the break, and come back rested.' };
+  const isl = ISLAMIC[y];
+  if (isl) {
+    const rs = isl.ramadanStart;
+    if (md >= rs[0] * 100 + rs[1] && md < isl.eidFitr[0] * 100 + isl.eidFitr[1]) return { title: 'Ramadan Kareem', text: 'Ramadan Kareem' + who + '. May your study and prayers bring you peace.' };
+    if (near(isl.eidFitr, 2)) return { title: 'Eid Mubarak', text: 'Eid Mubarak' + who + '. Wishing you joy and peace with your family.' };
+    if (near(isl.eidAdha, 2)) return { title: 'Eid Mubarak', text: 'Eid Mubarak' + who + '. Wishing you a blessed celebration.' };
+  }
+  if (m === 2 && d === 14) return { title: 'Happy Valentine\'s Day', text: 'Spread a little love today' + who + '.' };
+  if (m === 5 && d === 1) return { title: 'Happy Workers\' Day', text: 'Rest well today' + who + '.' };
+  if (m === 6 && d === 12) return { title: 'Happy Democracy Day', text: 'Celebrating freedom and the work of our democracy' + who + '.' };
+  if (m === 10 && d === 1) return { title: 'Happy Independence Day', text: 'Happy Independence Day' + who + '. Proud of where we have come from.' };
+  return null;
+}
+function firstName() {
+  const full = (cloudUser && cloudUser.name) || (state.profile && state.profile.name) || '';
+  return full.trim().split(/\s+/)[0] || '';
+}
+function greetingText() {
+  const h = Number(lagosNow().hhmm.slice(0, 2));
+  const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 21 ? 'Good evening' : 'Good night';
+  const first = firstName();
+  return first ? part + ', ' + first : part;
+}
+function renderHome() {
+  const greet = document.getElementById('greetLine');
+  if (greet) greet.textContent = greetingText();
+  const hdr = document.querySelector('.app-header');
+  if (!hdr) return;
+  let home = document.getElementById('homeTop');
+  if (!home) {
+    home = document.createElement('section');
+    home.id = 'homeTop'; home.className = 'home-top';
+    hdr.insertAdjacentElement('afterend', home);
+  }
+  const season = seasonFor(lagosDate());
+  home.innerHTML = (season ? '<div class="season-card"><div class="season-title">' + esc(season.title) + '</div><p>' + esc(season.text) + '</p></div>' : '') +
+    '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
+}
+
+/* ---------- Activity: what you did, day by day, with pie charts ---------- */
+const ACT_LABEL = { class: 'Class', self: 'Study room', note: 'Note', question: 'Question', test: 'Test' };
+const PIE_COLORS = ['#2f8f83', '#f59e0b', '#60a5fa', '#f472b6', '#a78bfa', '#34d399', '#fb7185', '#facc15'];
+const DAILY_GOAL_MIN = 90;
+let activityDay = '';
+function logActivity(entry) {
+  try {
+    state.activity = state.activity || {};
+    const k = lagosDateKey();
+    (state.activity[k] = state.activity[k] || []).push(Object.assign({ at: Date.now() }, entry));
+    const keys = Object.keys(state.activity).sort();
+    while (keys.length > 120) delete state.activity[keys.shift()];
+    saveState();
+  } catch (e) { /* logging must never break the app */ }
+}
+function lagosDateKey() {
+  const x = lagosDate();
+  return x.y + '-' + String(x.m).padStart(2, '0') + '-' + String(x.d).padStart(2, '0');
+}
+function pieSvg(items) {
+  const total = items.reduce((s, i) => s + i.value, 0);
+  if (!total) return '<div class="pie-empty muted small">Nothing recorded for this view yet.</div>';
+  const r = 60, cx = 70, cy = 70;
+  let a0 = -Math.PI / 2, paths = '';
+  items.forEach((it, i) => {
+    const color = PIE_COLORS[i % PIE_COLORS.length];
+    const frac = it.value / total;
+    if (items.length === 1) { paths += '<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '"/>'; return; }
+    const a1 = a0 + frac * 2 * Math.PI;
+    const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0), x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+    paths += '<path d="M' + cx + ',' + cy + ' L' + x0.toFixed(2) + ',' + y0.toFixed(2) + ' A' + r + ',' + r + ' 0 ' + (frac > 0.5 ? 1 : 0) + ' 1 ' + x1.toFixed(2) + ',' + y1.toFixed(2) + ' Z" fill="' + color + '"/>';
+    a0 = a1;
+  });
+  const legend = items.map((it, i) => '<li><span class="swatch" style="background:' + PIE_COLORS[i % PIE_COLORS.length] + '"></span>' + esc(it.label) + ' <b>' + esc(it.display) + '</b></li>').join('');
+  return '<div class="pie-wrap"><svg viewBox="0 0 140 140" class="pie" role="img" aria-label="Pie chart">' + paths + '</svg><ul class="pie-legend">' + legend + '</ul></div>';
+}
+function dayLabel(key) {
+  if (key === lagosDateKey()) return 'Today';
+  return new Date(key + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function timeLabel(at) {
+  return new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' });
+}
+function openActivity() {
+  activityDay = activityDay || lagosDateKey();
+  let el = document.getElementById('activityModal');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'activityModal'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  renderActivity();
+}
+function closeActivity() { const el = document.getElementById('activityModal'); if (el) el.hidden = true; }
+function setActivityDay(k) { activityDay = k; renderActivity(); }
+function resumeTopic(code, topic) {
+  if (state.timer.running) return flash('Finish the session that is running first.');
+  closeActivity();
+  startClass(code, topic, 'self');
+}
+function renderActivity() {
+  const el = document.getElementById('activityModal');
+  if (!el) return;
+  const all = state.activity || {};
+  const today = lagosDateKey();
+  const days = Object.keys(all).sort().reverse().slice(0, 14);
+  if (!days.includes(today)) days.unshift(today);
+  const log = all[activityDay] || [];
+  const timed = log.filter(e => e.type === 'class' || e.type === 'self');
+  const mins = timed.reduce((s, e) => s + (e.mins || 0), 0);
+  const byCourse = {};
+  timed.forEach(e => { if (e.code) byCourse[e.code] = (byCourse[e.code] || 0) + (e.mins || 0); });
+  const courseItems = Object.keys(byCourse).filter(c => byCourse[c] > 0).map(c => ({ label: c, value: byCourse[c], display: byCourse[c] + ' min' }));
+  const counts = {};
+  log.forEach(e => { counts[e.type] = (counts[e.type] || 0) + 1; });
+  const mixItems = Object.keys(counts).map(t => ({ label: ACT_LABEL[t] || t, value: counts[t], display: counts[t] }));
+  const pct = Math.min(100, Math.round((mins / DAILY_GOAL_MIN) * 100));
+  const chips = days.map(k => '<button class="chip ' + (k === activityDay ? 'active' : '') + '" type="button" onclick="setActivityDay(\'' + k + '\')">' + esc(dayLabel(k)) + '</button>').join('');
+  const dateTitle = new Date(activityDay + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const items = log.slice().sort((x, y) => x.at - y.at).map(e => {
+    const c = findCourse(e.code);
+    const what = e.type === 'question' ? e.topic : (e.code ? e.code + (c ? ' · ' + c.title : '') : '');
+    const detail = e.type === 'question' ? '' : (e.topic || '');
+    const open = (e.type === 'class' || e.type === 'self') && e.code && e.topic && activityDay === today
+      ? '<button class="btn btn-ghost btn-sm" type="button" onclick="resumeTopic(\'' + e.code + '\',\'' + String(e.topic).replace(/'/g, "\\'") + '\')">Go back</button>' : '';
+    return '<div class="act-item"><span class="act-time">' + timeLabel(e.at) + '</span><div style="flex:1;min-width:0"><span class="badge">' + esc(ACT_LABEL[e.type] || e.type) + '</span>' +
+      (e.mins ? ' <span class="muted small">' + e.mins + ' min</span>' : '') +
+      '<div class="small" style="margin-top:4px;overflow-wrap:anywhere">' + esc(what) + '</div>' +
+      (detail ? '<div class="muted small" style="overflow-wrap:anywhere">' + esc(detail) + '</div>' : '') +
+      (open ? '<div style="margin-top:6px">' + open + '</div>' : '') + '</div></div>';
+  }).join('');
+  el.innerHTML = '<div class="test-wrap">' +
+    '<div class="test-head"><div class="row-between"><span class="badge badge-green">Activity</span><button class="icon-btn" type="button" onclick="closeActivity()" aria-label="Close">&times;</button></div>' +
+    '<h2>' + esc(dateTitle) + '</h2></div>' +
+    '<div class="study-list" style="flex-direction:row;flex-wrap:wrap;max-height:none">' + chips + '</div>' +
+    '<div class="glass" style="margin-top:12px"><div class="row-between small"><span>Study time</span><b>' + mins + ' of ' + DAILY_GOAL_MIN + ' min</b></div>' +
+    '<div class="act-bar" style="margin-top:8px"><span style="width:' + pct + '%"></span></div></div>' +
+    '<div class="glass" style="margin-top:12px"><div class="small"><b>Time by course</b></div>' + pieSvg(courseItems) + '</div>' +
+    '<div class="glass" style="margin-top:12px"><div class="small"><b>What you did</b></div>' + pieSvg(mixItems) + '</div>' +
+    '<div class="glass" style="margin-top:12px"><div class="small" style="margin-bottom:6px"><b>Topics handled</b></div>' +
+    (items || '<p class="muted small">No activity on this day yet. Start a class or a study room to begin.</p>') + '</div>' +
+    '</div>';
+}
+
+/* Record activity from the existing flows without changing how they work. */
+const _saveNote = saveNote;
+saveNote = function (code, topic, note) { logActivity({ type: 'note', code: code || '', topic: topic || '' }); return _saveNote(code, topic, note); };
+const _askSend = askSend;
+askSend = function (q) { logActivity({ type: 'question', code: '', topic: String(q || '').slice(0, 120) }); return _askSend(q); };
+const _roomAsk = roomAsk;
+roomAsk = function (e) { logActivity({ type: 'question', code: (state.timer && state.timer.code) || '', topic: 'In study room: ' + ((state.timer && state.timer.topic) || '') }); return _roomAsk(e); };
+const _submitSessionTest = submitSessionTest;
+submitSessionTest = async function () {
+  let code = ''; try { code = activeTestCode() || ''; } catch (e) {}
+  const r = await _submitSessionTest.apply(this, arguments);
+  logActivity({ type: 'test', code, topic: 'Session test marked' });
+  return r;
+};
+const _submitFinalExam = submitFinalExam;
+submitFinalExam = function () {
+  let code = ''; try { code = activeTestCode() || ''; } catch (e) {}
+  const r = _submitFinalExam.apply(this, arguments);
+  logActivity({ type: 'test', code, topic: 'Final exam marked' });
+  return r;
+};
