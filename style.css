@@ -819,3 +819,18 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .cls-live { border-color: rgba(215,38,61,.6); background: rgba(215,38,61,.1); }
 .pop-body { font-size: 14px; line-height: 1.5; }
 .pop-body p { margin: 0 0 8px; }
+
+.cls-course-card { margin: 10px 0; padding: 0; overflow: hidden; }
+.cls-course-card > summary { list-style: none; cursor: pointer; padding: 14px 16px; display: grid; gap: 4px; }
+.cls-course-card > summary::-webkit-details-marker { display: none; }
+.cls-course-code { font-weight: 700; letter-spacing: .02em; }
+.cls-course-title { font-size: 15px; }
+.cls-course-body { padding: 0 16px 16px; display: grid; gap: 10px; }
+.cls-topics { display: grid; gap: 8px; }
+.cls-topic { display: grid; grid-template-columns: 40px 1fr auto; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.cls-topic-special { grid-template-columns: 40px 1fr; opacity: .75; }
+.cls-wk { font-size: 12px; font-weight: 700; color: var(--muted); }
+.cls-topic-main { min-width: 0; display: grid; gap: 2px; }
+.cls-topic-main b { font-size: 14px; line-height: 1.35; }
+.cls-add { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.cls-add input { min-width: 0; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }

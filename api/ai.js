@@ -90,7 +90,7 @@ async function callCerebras(prompt, maxTokens, timeoutMs) {
 
 async function getText(prompt, json, fast) {
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
-  const maxTokens = (fast && !json) ? 2048 : 6000;
+  const maxTokens = (fast && !json) ? 4096 : 8000;
   let lastError = null;
   if (process.env.CEREBRAS_API_KEY) {
     try { return await callCerebras(full, maxTokens, 30000); }

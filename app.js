@@ -2330,6 +2330,17 @@ function renderAskSuggest() {
   const qs = ['What should I study first today?', 'Explain the main idea of my next lecture', 'Give me three quick practice questions'];
   box.innerHTML = qs.map(q => '<button class="chip" type="button">' + esc(q) + '</button>').join('');
 }
+/* Turns the model's text into safe HTML: bold and italics become real formatting, no stray asterisks or hashes. */
+function fmtAi(text) {
+  let s = esc(String(text || ''));
+  s = s.replace(/^#{1,6}\s*(.+)$/gm, '<strong>$1</strong>');
+  s = s.replace(/^\s*[*-]\s+/gm, '• ');
+  s = s.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/__([^_]+?)__/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,:;!?]|$)/g, '$1<em>$2</em>');
+  s = s.replace(/\*/g, '');
+  return s.replace(/\n/g, '<br>');
+}
 function renderAskLog() {
   const log = document.getElementById('askLog');
   const hist = askHistory();
@@ -2338,7 +2349,7 @@ function renderAskLog() {
   items.forEach(m => {
     const d = document.createElement('div');
     d.className = 'ask-msg ' + (m.role === 'user' ? 'user' : 'ai');
-    d.textContent = m.text;
+    if (m.role === 'user' || m.role === 'err') d.textContent = m.text; else d.innerHTML = fmtAi(m.text);
     log.appendChild(d);
   });
   log.scrollTop = log.scrollHeight;
@@ -2794,6 +2805,52 @@ function clsPrepare(i) {
   if (!it || !it.topic) return flash('No topic is planned for this class yet.');
   openTopicNote(it.code, it.topic);
 }
+
+/* ---------- Classroom: your courses, every topic readable as notes ---------- */
+function clsRead(code, week) {
+  const plan = weekPlan(code);
+  const row = plan[week - 1];
+  if (!row || row.kind !== 'lecture') return flash('This week is not a lecture topic.');
+  openTopicNote(code, row.title);
+}
+function clsAddTopic(code) {
+  const el = document.getElementById('clsNew_' + code);
+  const v = el ? el.value.trim() : '';
+  if (!v) return flash('Type a topic first');
+  (state.topics[code] = state.topics[code] || []).push(v);
+  saveState(); renderClassroom();
+  flash('Topic added to ' + code);
+}
+function clsCoursesHtml() {
+  const courses = myCourses();
+  if (!courses.length) return '<div class="glass muted">Add your courses in Courses and they will show here.</div>';
+  return courses.map(c => {
+    const prog = getCourseProg(c.code);
+    const plan = weekPlan(c.code);
+    const lectures = plan.filter(p => p.kind === 'lecture');
+    const savedNotes = (state.notes || []).filter(n => n.code === c.code).length;
+    const topicRows = plan.map(p => {
+      if (p.kind !== 'lecture') {
+        const label = p.kind === 'test' ? 'Test' : p.kind === 'exam' ? 'Exam' : 'Revision';
+        return '<div class="cls-topic cls-topic-special"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b><small class="muted">' + label + '</small></div></div>';
+      }
+      const saved = (state.notes || []).some(n => n.code === c.code && n.topic === p.title);
+      return '<div class="cls-topic"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b><small class="muted">' + (saved ? 'Notes ready' : 'Notes not written yet') + '</small></div>' +
+        '<button class="btn btn-primary btn-sm" type="button" onclick="clsRead(\'' + esc(c.code) + '\',' + p.week + ')">Read notes</button></div>';
+    }).join('');
+    return '<details class="cls-course-card glass">' +
+      '<summary><span class="cls-course-code">' + esc(c.code) + '</span><span class="cls-course-title">' + esc(c.title) + '</span>' +
+      '<small class="muted">' + c.units + ' units · level ' + esc(String(c.level || '')) + ' · ' + (prog.minutes || 0) + ' min studied · ' + savedNotes + ' note' + (savedNotes === 1 ? '' : 's') + '</small></summary>' +
+      '<div class="cls-course-body">' +
+        '<p class="muted small">Grading: attendance 20 · tests 30 · final exam 50 · pass mark 40</p>' +
+        '<p class="small"><strong>' + lectures.length + ' lecture topics</strong> · ' + (prog.lectureNo || 0) + ' classes done</p>' +
+        '<div class="cls-topics">' + topicRows + '</div>' +
+        '<div class="cls-add"><input id="clsNew_' + esc(c.code) + '" class="input" type="text" placeholder="Add a topic, e.g. Network protocols" maxlength="120">' +
+        '<button class="btn btn-ghost btn-sm" type="button" onclick="clsAddTopic(\'' + esc(c.code) + '\')">Add topic</button></div>' +
+      '</div></details>';
+  }).join('');
+}
+
 function renderClassroom() {
   const root = document.getElementById('classRoot');
   if (!root) return;
@@ -2845,6 +2902,7 @@ function renderClassroom() {
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
     ${liveCard}${finishedCard}
     ${hero}
+    <section class="cls-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>`;
 }
 setInterval(() => { const tab = document.getElementById('tab-classroom'); if (tab && tab.classList.contains('active')) renderClassroom(); }, 30000);
@@ -2897,7 +2955,7 @@ function clsGrow(el) {
 /* ---------- Notes: course boxes, course page, note page with questions ---------- */
 const noteQa = {};
 function noteQaHtml(id) {
-  return (noteQa[id] || []).map(m => '<div class="ask-msg ' + (m.role === 'user' ? 'user' : 'ai') + '">' + esc(m.text) + '</div>').join('');
+  return (noteQa[id] || []).map(m => '<div class="ask-msg ' + (m.role === 'user' ? 'user' : 'ai') + '">' + (m.role === 'user' ? esc(m.text) : fmtAi(m.text)) + '</div>').join('');
 }
 function openCourseNotes(code) {
   const el = openFullPage('courseNotes');
