@@ -1454,9 +1454,9 @@ function renderLecture(code, topic, note, lastTopic, error) {
       <form class="room-qa-form" onsubmit="roomAsk(event)"><input id="roomQ" type="text" maxlength="500" placeholder="Ask a question about this lesson" autocomplete="off" /><button class="btn btn-primary" type="submit" id="roomSend" ${note ? '' : 'disabled'}>Ask</button></form></section>
     <div class="test-foot lec-foot">
       <div class="lec-player">
-        <button class="btn btn-ghost" type="button" onclick="lecSkip(-1)" ${note ? '' : 'disabled'}>Back</button>
-        <button class="btn btn-primary" id="lecSpeak" type="button" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>Play</button>
-        <button class="btn btn-ghost" type="button" onclick="lecSkip(1)" ${note ? '' : 'disabled'}>Next</button>
+        <button class="btn btn-ghost lec-icon" type="button" aria-label="Previous part" onclick="lecSkip(-1)" ${note ? '' : 'disabled'}>${ICON_BACK}</button>
+        <button class="btn btn-primary lec-icon" id="lecSpeak" type="button" aria-label="Play" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>${ICON_PLAY}</button>
+        <button class="btn btn-ghost lec-icon" type="button" aria-label="Next part" onclick="lecSkip(1)" ${note ? '' : 'disabled'}>${ICON_NEXT}</button>
       </div>
       <div class="lec-meta"><small class="muted" id="lecProgress">${note ? 'Lecture audio ready' : 'Preparing the lecture…'}</small>
         <div class="chip-row">${[0.8, 1, 1.2].map(v => `<button class="chip ${Math.abs(prefsNow().voiceRate - v) < 0.01 ? 'active' : ''}" type="button" onclick="setLecSpeed(${v})">${v}x</button>`).join('')}</div>
@@ -1484,44 +1484,116 @@ function chunkText(text, max) {
   if (cur.trim()) out.push(cur.trim());
   return out;
 }
+const ICON_PLAY = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
+const ICON_PAUSE = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+const ICON_BACK = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="19 5 9 12 19 19 19 5"/><rect x="5" y="5" width="2.5" height="14"/></svg>';
+const ICON_NEXT = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 5 15 12 5 19 5 5"/><rect x="16.5" y="5" width="2.5" height="14"/></svg>';
+let lecWatch = null, lecKeep = null;
+function voiceList() {
+  if (!('speechSynthesis' in window)) return [];
+  return speechSynthesis.getVoices() || [];
+}
+/* The chosen voice if the student picked one, otherwise the best English voice on the device. */
 function pickVoice() {
-  if (!('speechSynthesis' in window)) return null;
-  const vs = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
+  const all = voiceList();
+  const saved = prefsNow().voiceName || '';
+  if (saved) { const v = all.find(x => x.name === saved); if (v) return v; }
+  const en = all.filter(v => /^en/i.test(v.lang));
+  const pool = en.length ? en : all;
   const prefs = [/Google UK English Female/i, /Google US English/i, /Samantha|Karen|Daniel|Moira/i, /Microsoft (Aria|Jenny|Libby|Sonia)/i, /natural/i];
-  for (const rx of prefs) { const v = vs.find(x => rx.test(x.name)); if (v) return v; }
-  return vs[0] || null;
+  for (const rx of prefs) { const v = pool.find(x => rx.test(x.name)); if (v) return v; }
+  return pool[0] || null;
+}
+function populateVoiceOptions(selected) {
+  const sel = document.getElementById('setVoiceName');
+  if (!sel) return;
+  const all = voiceList().slice().sort((x, y) => (/^en/i.test(y.lang) - /^en/i.test(x.lang)) || x.name.localeCompare(y.name));
+  if (!all.length) { sel.innerHTML = '<option value="">No voices found yet on this device</option>'; sel.value = ''; return; }
+  sel.innerHTML = '<option value="">Automatic (best available)</option>' + all.map(v => '<option value="' + esc(v.name) + '">' + esc(v.name) + ' (' + esc(v.lang) + ')</option>').join('');
+  sel.value = selected && all.some(v => v.name === selected) ? selected : '';
+}
+/* Speaks a line and reports: started, silent (no sound within 4 seconds), error or unsupported. */
+function speakWithVoice(text, voice, rate, cb) {
+  if (!('speechSynthesis' in window)) return cb('unsupported');
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
+  u.rate = rate || 0.92;
+  let started = false;
+  const t = setTimeout(() => { if (!started) { speechSynthesis.cancel(); cb('silent'); } }, 4000);
+  u.onstart = () => { started = true; clearTimeout(t); cb('started'); };
+  u.onerror = e => { clearTimeout(t); if (!started && e.error !== 'interrupted' && e.error !== 'canceled') cb('error'); };
+  speechSynthesis.speak(u);
+}
+function testLectureVoice() {
+  const name = document.getElementById('setVoiceName').value;
+  const v = name ? voiceList().find(x => x.name === name) : pickVoice();
+  const out = document.getElementById('voiceTestResult');
+  if (out) out.textContent = 'Testing the voice…';
+  speakWithVoice('Hello. I am your Pulse GPA lecturer. This is how your lectures will sound.', v, prefsNow().voiceRate, s => {
+    if (!out) return;
+    out.textContent = s === 'started' ? 'Works. This voice will read your lectures.'
+      : s === 'silent' ? 'No sound from this voice. Pick another, or check your phone\'s text-to-speech settings.'
+      : s === 'unsupported' ? 'This browser cannot read text aloud.' : 'This voice failed. Pick another.';
+  });
 }
 function setPlayerUI() {
+  const playing = lecState === 'playing';
   const b = document.getElementById('lecSpeak');
-  if (b) b.textContent = lecState === 'playing' ? 'Pause' : lecState === 'paused' ? 'Resume' : 'Play';
+  if (b) { b.innerHTML = playing ? ICON_PAUSE : ICON_PLAY; b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
   const p = document.getElementById('lecProgress');
   if (p) p.textContent = lecState === 'idle' && lecPos >= lecParts.length && lecParts.length ? 'Lecture finished' : lecParts.length ? 'Part ' + (lecPos + 1) + ' of ' + lecParts.length : 'Lecture audio ready';
 }
+/* Chrome stops long speech after about fifteen seconds; a short pause and resume keeps it going. */
+function startKeepAlive() {
+  stopKeepAlive();
+  lecKeep = setInterval(() => {
+    if (lecState === 'playing' && speechSynthesis.speaking && !speechSynthesis.paused) { speechSynthesis.pause(); speechSynthesis.resume(); }
+  }, 10000);
+}
+function stopKeepAlive() { clearInterval(lecKeep); lecKeep = null; }
 function stopSpeaking() {
   lecUtter++;
   lecState = 'idle'; lecPos = 0; lecParts = [];
+  clearTimeout(lecWatch); stopKeepAlive();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   setPlayerUI();
 }
 function lectureSpeak() {
   if (!('speechSynthesis' in window)) return flash('Listening is not available in this browser.');
-  if (lecState === 'playing') { speechSynthesis.pause(); lecState = 'paused'; return setPlayerUI(); }
-  if (lecState === 'paused') { speechSynthesis.resume(); lecState = 'playing'; return setPlayerUI(); }
+  if (lecState === 'playing') { speechSynthesis.pause(); lecState = 'paused'; stopKeepAlive(); return setPlayerUI(); }
+  if (lecState === 'paused') { speechSynthesis.resume(); lecState = 'playing'; startKeepAlive(); return setPlayerUI(); }
   if (!lecScript) return flash('The lecture is still being prepared.');
   if (!lecParts.length || lecPos >= lecParts.length) { lecParts = chunkText(lecScript, 180); lecPos = 0; }
   lecState = 'playing';
+  startKeepAlive();
   speakPart();
 }
 function speakPart() {
   const id = ++lecUtter;
-  if (lecPos >= lecParts.length) { lecState = 'idle'; return setPlayerUI(); }
+  if (lecPos >= lecParts.length) { lecState = 'idle'; stopKeepAlive(); return setPlayerUI(); }
+  if (!('speechSynthesis' in window)) { lecState = 'idle'; setPlayerUI(); return flash('Listening is not available in this browser.'); }
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(lecParts[lecPos]);
   const v = pickVoice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
-  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02;
+  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
+  let started = false;
+  clearTimeout(lecWatch);
+  lecWatch = setTimeout(() => {
+    if (id !== lecUtter || started) return;
+    speechSynthesis.cancel(); lecState = 'idle'; stopKeepAlive(); setPlayerUI();
+    flash('No sound from this voice. Choose another in Settings and test it.');
+  }, 8000);
+  u.onstart = () => { started = true; clearTimeout(lecWatch); };
   u.onend = () => { if (id !== lecUtter || lecState !== 'playing') return; lecPos++; speakPart(); };
-  u.onerror = () => { if (id !== lecUtter) return; lecState = 'idle'; setPlayerUI(); };
+  u.onerror = e => {
+    if (id !== lecUtter) return;
+    clearTimeout(lecWatch);
+    if (e.error === 'interrupted' || e.error === 'canceled') return;
+    lecState = 'idle'; stopKeepAlive(); setPlayerUI();
+    flash('The lecture voice stopped. Try another voice in Settings.');
+  };
   speechSynthesis.speak(u);
   setPlayerUI();
 }
@@ -1679,6 +1751,8 @@ function openSettings() {
   document.getElementById('setNotifyClass').checked = P.notifyClass;
   document.getElementById('setVoiceRate').value = P.voiceRate;
   document.getElementById('setVoiceRateLabel').textContent = Number(P.voiceRate).toFixed(2) + 'x';
+  populateVoiceOptions(P.voiceName);
+  const vt = document.getElementById('voiceTestResult'); if (vt) vt.textContent = '';
   document.getElementById('setTextSize').value = P.textSize;
   renderNotifStatus();
   const syncNote = cloudUser
@@ -1699,6 +1773,7 @@ function saveSettings() {
     notifyMarks: document.getElementById('setNotifyMarks').checked,
     notifyClass: document.getElementById('setNotifyClass').checked,
     voiceRate: Number(document.getElementById('setVoiceRate').value) || 0.92,
+    voiceName: document.getElementById('setVoiceName').value || '',
     textSize: document.getElementById('setTextSize').value === 'large' ? 'large' : 'normal'
   };
   applyPrefs();
@@ -3016,3 +3091,5 @@ document.addEventListener('visibilitychange', () => {
   const tab = document.getElementById('tab-classroom');
   if (!document.hidden && tab && tab.classList.contains('active')) { if (tgView === 'chat') tgLoadMessages(false); else tgRefreshList(); }
 });
+
+if ('speechSynthesis' in window) speechSynthesis.addEventListener('voiceschanged', () => populateVoiceOptions(prefsNow().voiceName));

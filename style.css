@@ -759,3 +759,12 @@ body.timer-on .ask-screen { padding-top: calc(env(safe-area-inset-top, 0px) + 52
 
 /* Base text size: a comfortable app size */
 body { font-size: 14px; line-height: 1.45; }
+
+/* Lecture player: stays at the bottom of the screen, no gap under it */
+#lecture .lec-foot { position: sticky; bottom: 0; z-index: 3; background: #0b0b0c; border-top: 1px solid var(--border); padding: 10px 0 calc(env(safe-area-inset-bottom, 0px) + 10px); }
+.lec-icon { width: 56px; min-width: 56px; height: 44px; padding: 0; display: grid; place-items: center; }
+.lec-icon .icon { width: 22px; height: 22px; }
+.voice-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.doc-page { font-size: 15px; }
+
+#lecture { padding-bottom: 0 !important; }
