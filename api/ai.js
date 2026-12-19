@@ -67,13 +67,38 @@ async function callModel(model, prompt, key, timeoutMs, maxTokens) {
   return text;
 }
 
+// Cerebras runs open models very fast on a generous free tier. It is tried first when its key is set.
+const CEREBRAS_MODEL = process.env.CEREBRAS_MODEL || 'llama-3.3-70b';
+async function callCerebras(prompt, maxTokens, timeoutMs) {
+  const key = process.env.CEREBRAS_API_KEY;
+  const r = await fetch('https://api.cerebras.ai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+    body: JSON.stringify({ model: CEREBRAS_MODEL, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, temperature: 0.4 }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!r.ok) {
+    let msg = '';
+    try { msg = (await r.json()).message || ''; } catch (e) { /* no body */ }
+    throw new Error('cerebras ' + r.status + (msg ? ': ' + String(msg).slice(0, 160) : ''));
+  }
+  const data = await r.json();
+  const text = ((data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '').trim();
+  if (!text) throw new Error('cerebras returned no text');
+  return text;
+}
+
 async function getText(prompt, json, fast) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error('GEMINI_API_KEY is not set on the server');
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
-  const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
   const maxTokens = (fast && !json) ? 2048 : 6000;
   let lastError = null;
+  if (process.env.CEREBRAS_API_KEY) {
+    try { return await callCerebras(full, maxTokens, 30000); }
+    catch (e) { lastError = e; console.log('cerebras attempt failed:', e && e.message); }
+  }
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw lastError || new Error('No AI key is set on the server');
+  const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
   for (const m of list) {
     try { return await callModel(m.name, full, key, m.timeoutMs, maxTokens); }
     catch (e) { lastError = e; console.log('ai attempt failed:', e && e.message); }
@@ -94,7 +119,7 @@ module.exports = async (req, res) => {
   // Diagnostic: GET /api/ai?ping=1 checks the AI from Vercel's network.
   if (req.method === 'GET' && req.query && req.query.ping) {
     try {
-      const reply = await getText('Reply with the word OK.', false);
+      const reply = await getText('Reply with the word OK.', false, true);
       return res.status(200).json({ ai: 'ok', reply: reply.slice(0, 40) });
     } catch (e) {
       return res.status(200).json({ ai: 'failed', detail: String(e && e.message || e).slice(0, 200) });
