@@ -2926,6 +2926,7 @@ function goTop() {
   document.querySelectorAll('.test-lock:not([hidden]), .ask-screen:not([hidden]), .modal-sheet, #mainContent').forEach(el => { el.scrollTop = 0; });
 }
 function openFullPage(id) {
+  setTimeout(syncBackBtn, 0);
   let el = document.getElementById(id);
   if (!el) {
     el = document.createElement('div');
@@ -2939,6 +2940,25 @@ function openFullPage(id) {
 function closeFullPage(id) {
   const el = document.getElementById(id);
   if (el) { el.hidden = true; el.innerHTML = ''; }
+  syncBackBtn();
+}
+/* Back button: shows on the full-screen pages that can be left, and closes the one on top. */
+const BACK_IDS = ['lecture', 'notePage', 'courseNotes', 'addUser', 'studyPick', 'notifPanel'];
+function topBackPage() {
+  return Array.from(document.querySelectorAll('.test-lock:not([hidden])')).filter(el => BACK_IDS.includes(el.id)).pop() || null;
+}
+function syncBackBtn() {
+  const btn = document.getElementById('backBtn');
+  if (!btn) return;
+  const top = topBackPage();
+  btn.hidden = !top;
+  document.body.classList.toggle('has-back', !!top);
+}
+function goBackFull() {
+  const top = topBackPage();
+  if (!top) return syncBackBtn();
+  if (top.id === 'lecture') stopSpeaking();
+  closeFullPage(top.id);
 }
 function clsGrow(el) {
   el.style.height = 'auto';
@@ -3077,6 +3097,7 @@ function askBubbleAllowed() {
   return ![...document.querySelectorAll('.modal-backdrop')].some(m => getComputedStyle(m).display !== 'none');
 }
 function syncAskBubble() {
+  syncBackBtn();
   const b = document.getElementById('askBubble');
   if (!b) return;
   const want = askBubbleAllowed();
