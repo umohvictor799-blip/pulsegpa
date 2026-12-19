@@ -116,7 +116,7 @@ const defaultState = {
   streak: 0,
   lastCheckIn: '',
   progress: {},   // code -> { attDates:[], minutes, test, exam, examLast, doneWeeks:[] }
-  quiz: {},       // code -> { mcq:[], theory:[], examAnswers:{} }
+  quiz: {},       // code -> { sessionDue, testScores:[], examDone, active: open test or null }
   topics: {},     // code -> [topic names]
   lessons: {},    // code -> [{ title, url, pct }]
   books: {},      // code -> [{ title }]
@@ -406,6 +406,10 @@ function gateSave() {
   closeGate();
   refreshAll();
   flash('Your ' + gate.level + ' Level courses are saved to your account.');
+  if (pushSupported() && !savedPushSub()) {
+    askConfirm('Turn on phone notifications? PulseGPA will tell you when your notes, Classroom replies and marked tests are ready, even when you are in another app.')
+      .then(ok => { if (ok) enableNotifications(); });
+  }
 }
 async function accountSignOut() {
   if (!(await askConfirm('Sign out of PulseGPA on this device? Your data stays saved to your account.'))) return;
@@ -695,7 +699,8 @@ function getCap(name) {
 let sampleCap = null;
 const sampleReady = getCap('sample').then(s => { sampleCap = s || null; return sampleCap; }, () => null);
 
-async function callGemini(prompt, asJson) {
+async function callGemini(prompt, asJson, notify) {
+  if (testLocked() && !testMarking) throw Object.assign(new Error('locked'), { code: 'locked' });
   const sample = sampleCap || await sampleReady;
   if (sample) {
     const r = asJson ? await sample.json(prompt) : await sample(prompt);
@@ -704,13 +709,13 @@ async function callGemini(prompt, asJson) {
     if (!text) throw new Error('empty');
     return text;
   }
-  return serverAi(prompt, asJson);
+  return serverAi(prompt, asJson, notify);
 }
-async function serverAi(prompt, asJson) {
+async function serverAi(prompt, asJson, notify) {
   if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
   let res;
   try {
-    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson }) });
+    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson, notify: notify || null }) });
   } catch (e) { throw new Error('nokey'); }
   if (res.status === 503 || res.status === 404) throw new Error('nokey');
   if (!res.ok) throw new Error('http ' + res.status);
@@ -721,6 +726,7 @@ async function serverAi(prompt, asJson) {
 }
 function aiError(e) {
   const code = e && e.code;
+  if (code === 'locked') return 'Finish your test first. The assistant is paused until then.';
   if (e && e.message === 'nokey') return 'The assistant is not available right now. Try again in a moment.';
   if (code === 'not_granted') return 'Allow the assistant in this app to continue.';
   if (code === 'rate_limited') return 'Too many requests right now. Wait a moment and try again.';
@@ -910,37 +916,28 @@ function renderCourseModal(code) {
     </div>
   </div>`;
 
-  /* 4. Theory tests (subjective, AI-marked) */
-  const theoryItems = q.theory || [];
-  const theoryHtml = `<div class="glass" style="margin-bottom:12px;">
-    <div class="row-between"><strong>Theory Tests (30%)</strong><small class="muted">${p.test != null ? 'Average ' + Math.round(p.test) + '%' : 'Not taken'}</small></div>
-    ${theoryItems.length ? theoryItems.map((t, i) => `<div style="margin-top:10px;">
-      <div class="small"><strong>${i + 1}. ${esc(t.q)}</strong></div>
-      <textarea id="theory_${code}_${i}" rows="4" placeholder="Write your answer" style="width:100%;margin-top:6px;" onchange="setDraft('${code}',${i},this.value)">${esc(t.answer || '')}</textarea>
-      <div class="row-between">
-        <button class="btn btn-primary btn-sm" onclick="markTheory('${code}',${i})">Submit for marking</button>
-        ${t.score != null ? `<span class="badge ${t.score >= 50 ? 'badge-green' : 'badge-crimson'}">${t.score}/100</span>` : ''}
-      </div>
-      ${t.fb ? `<p class="muted small" style="margin-top:6px;">${esc(t.fb)}</p>` : ''}
-    </div>`).join('') : '<p class="muted small">No theory questions yet.</p>'}
-    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','theory')">${svgIcon(ICON.spark)} ${theoryItems.length ? 'New' : 'Generate'} theory questions</button>
-  </div>`;
-
-  /* 5. Objective exam (MCQ only) */
-  const mcq = q.mcq || [];
-  const ea = q.examAnswers || {};
-  const examHtml = `<div class="glass" style="margin-bottom:12px;">
-    <div class="row-between"><strong>Objective Exam (50%)</strong><small class="muted">${p.exam != null ? 'Last score ' + p.exam + '%' : 'Not taken'}</small></div>
-    ${mcq.length ? mcq.map((item, i) => `<div style="margin-top:10px;">
-      <div class="small"><strong>${i + 1}. ${esc(item.q)}</strong></div>
-      ${item.options.map((o, j) => {
-        const L = 'ABCD'[j];
-        const on = ea[i] === L;
-        return `<button class="btn btn-ghost btn-sm full" style="text-align:left;margin-top:6px;${on ? 'background:rgba(47,143,131,.35);border-color:#2f8f83;' : ''}" onclick="selectOpt('${code}',${i},'${L}')">${L}. ${esc(o)}</button>`;
-      }).join('')}
-    </div>`).join('') + `<button class="btn btn-primary full" style="margin-top:12px;" onclick="submitExam('${code}')">Submit exam</button>` : '<p class="muted small">No objective questions yet.</p>'}
-    <button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="genQuiz('${code}','mcq')">${svgIcon(ICON.spark)} ${mcq.length ? 'New' : 'Generate'} objective questions</button>
-    ${p.examLast ? `<details style="margin-top:10px;"><summary class="small">Last exam: ${p.examLast.pct}% — review</summary>${p.examLast.detail.map(d => `<div class="small" style="margin-top:6px;">${esc(d.q)}<br><span class="${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}</details>` : ''}
+  /* 4. Assessments: a session test after each class, and the final exam after 3 class days */
+  const qz = quizState(code);
+  const days = p.attDates.length;
+  const passedCourse = getCourseScore(p) >= 40;
+  const testOpen = qz.active && qz.active.kind === 'session';
+  const examOpen = qz.active && qz.active.kind === 'final';
+  const assessHtml = `<div class="glass" style="margin-bottom:12px;">
+    <strong>Assessments</strong>
+    <div style="margin-top:12px;">
+      <div class="row-between"><span class="small"><strong>Session test</strong> · after each class</span><small class="muted">${p.test != null ? 'Average ' + Math.round(p.test) + '%' : 'Not taken'}</small></div>
+      ${testOpen ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="showTestLock()">Resume session test</button>`
+        : qz.sessionDue ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="startSessionTest('${code}')">Start session test</button>`
+        : `<p class="muted small" style="margin-top:6px;">Check in to a class to unlock a session test.</p>`}
+    </div>
+    <div style="margin-top:14px;">
+      <div class="row-between"><span class="small"><strong>Final exam</strong> · 35 objective questions</span><small class="muted">${p.exam != null ? p.exam + '% · ' + (passedCourse ? 'Passed' : 'Failed') : 'Not taken'}</small></div>
+      ${examOpen ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="showTestLock()">Resume final exam</button>`
+        : p.exam != null ? `<p class="muted small" style="margin-top:6px;">Marked and added to your CGPA.</p>`
+        : days >= 3 ? `<button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="startFinalExam('${code}')">Start final exam</button>`
+        : `<p class="muted small" style="margin-top:6px;">Unlocks after 3 class days (${days}/3 so far).</p>`}
+      ${p.examLast ? `<details style="margin-top:10px;"><summary class="small">Final exam review</summary>${p.examLast.detail.map((d, i) => `<div class="small" style="margin-top:6px;">${i + 1}. ${esc(d.q)}<br><span class="${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}</details>` : ''}
+    </div>
   </div>`;
 
   /* 6. Books */
@@ -969,7 +966,7 @@ function renderCourseModal(code) {
 
   document.getElementById('courseModalBody').innerHTML = `
     <div class="kv-row small muted" style="margin-bottom:10px;">Attendance ${parts.att.toFixed(0)}/20 • Theory ${parts.test.toFixed(0)}/30 • Exam ${parts.exam.toFixed(0)}/50</div>
-    ${attHtml}${topicsHtml}${lessonsHtml}${theoryHtml}${examHtml}${booksHtml}
+    ${attHtml}${topicsHtml}${lessonsHtml}${assessHtml}${booksHtml}
     <h4 style="margin:16px 0 8px;">12-Week Scheme of Work</h4>
     ${weeksHtml}`;
 }
@@ -983,6 +980,7 @@ function checkInAttendance(code) {
   saveState();
   renderCourseModal(code);
   updateDashboard();
+  startSessionTest(code);
 }
 
 function toggleWeekDone(code, w) {
@@ -1044,77 +1042,183 @@ function addBook(code) {
 }
 function delBook(code, i) { state.books[code].splice(i, 1); saveState(); renderCourseModal(code); }
 
-/* ---------- theory tests & objective exams ---------- */
-async function genQuiz(code, kind) {
+/* ---------- assessments: session tests and the final exam ---------- */
+/* A session test (5 subjective questions, answer any 3) is due after every check-in.
+   The final exam (35 objective questions, marked at once) unlocks after 3 class days.
+   While a test is open, a full-screen lock covers the app and no AI call goes through. */
+let testMarking = false;
+function quizState(code) {
+  state.quiz = state.quiz || {};
+  state.quiz[code] = state.quiz[code] || {};
+  const q = state.quiz[code];
+  if (!Array.isArray(q.testScores)) q.testScores = [];
+  if (typeof q.sessionDue !== 'boolean') q.sessionDue = false;
+  if (typeof q.examDone !== 'boolean') q.examDone = false;
+  return q;
+}
+function activeTestCode() {
+  return Object.keys(state.quiz || {}).find(k => state.quiz[k] && state.quiz[k].active) || null;
+}
+function testLocked() { return !!activeTestCode(); }
+function activeTest() {
+  const code = activeTestCode();
+  return code ? { code, a: state.quiz[code].active, c: findCourse(code) } : null;
+}
+function answeredCount(a) {
+  return a.kind === 'session' ? a.items.filter((_, i) => (a.answers[i] || '').trim()).length : Object.keys(a.answers).length;
+}
+function courseTopicsText(code) {
   const c = findCourse(code);
-  const topics = (state.topics[code] || []).join(', ') || c.title;
-  const q = state.quiz[code] = state.quiz[code] || { mcq: null, theory: null, examAnswers: {} };
-  flash('Generating questions…');
+  return (state.topics[code] || []).join(', ') || c.title;
+}
+
+async function startSessionTest(code) {
+  const c = findCourse(code), q = quizState(code);
+  q.sessionDue = true; saveState();
+  if (testLocked()) return showTestLock();
+  flash('Preparing your session test…');
   try {
-    if (kind === 'mcq') {
-      const arr = await callGemini(`Create 5 multiple-choice questions for the university course ${c.code} "${c.title}". Cover: ${topics}. Return only a JSON array. Each item: {"q": question, "options": [exactly 4 strings], "answer": "A" | "B" | "C" | "D"}.`, true);
-      const ok = (Array.isArray(arr) ? arr : []).filter(x => x && x.q && Array.isArray(x.options) && x.options.length === 4 && 'ABCD'.includes(x.answer));
-      if (!ok.length) throw new Error('bad');
-      q.mcq = ok.map(x => ({ q: String(x.q), options: x.options.map(String), ans: x.answer }));
-      q.examAnswers = {};
-    } else {
-      const arr = await callGemini(`Create 3 theory (essay-style) questions for the university course ${c.code} "${c.title}". Cover: ${topics}. Return only a JSON array. Each item: {"q": question, "model": a 3 to 4 sentence model answer}.`, true);
-      const ok = (Array.isArray(arr) ? arr : []).filter(x => x && x.q);
-      if (!ok.length) throw new Error('bad');
-      q.theory = ok.map(x => ({ q: String(x.q), model: String(x.model || ''), answer: '', score: null, fb: '' }));
-    }
-    saveState(); renderCourseModal(code); flash('Questions ready');
+    const arr = await callGemini(`Create 5 subjective (essay-style) questions for the university course ${c.code} "${c.title}", based on today's class. Cover: ${courseTopicsText(code)}. Each question should need a paragraph to answer. Return only a JSON array. Each item: {"q": question, "model": a 3 to 4 sentence model answer}.`, true);
+    const items = (Array.isArray(arr) ? arr : []).filter(x => x && x.q).slice(0, 5)
+      .map(x => ({ q: String(x.q), model: String(x.model || '') }));
+    if (items.length < 3) throw new Error('bad');
+    quizState(code).active = { kind: 'session', items, answers: {}, result: null };
+    saveState(); renderCourseModal(code); showTestLock();
+  } catch (e) { flash(aiError(e)); renderCourseModal(code); }
+}
+
+async function startFinalExam(code) {
+  const c = findCourse(code), q = quizState(code);
+  if (q.examDone || getCourseProg(code).attDates.length < 3) return flash('The final exam unlocks after 3 class days');
+  if (testLocked()) return showTestLock();
+  flash('Preparing your final exam…');
+  try {
+    const arr = await callGemini(`Create 35 multiple-choice questions for the final exam of the university course ${c.code} "${c.title}". Cover: ${courseTopicsText(code)}. Vary the difficulty and test understanding, not only recall. Return only a JSON array of 35 items. Each item: {"q": question, "options": [exactly 4 strings], "answer": "A" | "B" | "C" | "D"}.`, true);
+    const items = (Array.isArray(arr) ? arr : [])
+      .filter(x => x && x.q && Array.isArray(x.options) && x.options.length === 4 && /^[ABCD]$/.test(x.answer))
+      .slice(0, 35).map(x => ({ q: String(x.q), options: x.options.map(String), ans: x.answer }));
+    if (items.length < 30) throw new Error('bad');
+    quizState(code).active = { kind: 'final', items, answers: {}, result: null };
+    saveState(); renderCourseModal(code); showTestLock();
   } catch (e) { flash(aiError(e)); }
 }
 
-function setDraft(code, i, val) {
-  const t = state.quiz[code].theory[i];
-  if (t) { t.answer = val; saveState(); }
+/* Full-screen lock. It is drawn above everything and stays until the test is finished. */
+function showTestLock() {
+  const t = activeTest();
+  let el = document.getElementById('testLock');
+  if (!t) { if (el) { el.hidden = true; el.innerHTML = ''; } return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'testLock'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  const y = el.scrollTop;
+  el.hidden = false;
+  el.innerHTML = t.a.result ? testResultHtml(t) : testFormHtml(t);
+  el.scrollTop = y;
+  updateTestSubmit();
 }
-
-async function markTheory(code, i) {
-  const q = state.quiz[code];
-  const item = q.theory[i];
-  const ans = (document.getElementById(`theory_${code}_${i}`).value || '').trim();
-  if (!ans) return flash('Write an answer first');
-  item.answer = ans;
-  flash('Marking…');
+function testFormHtml(t) {
+  const a = t.a, c = t.c, isSession = a.kind === 'session';
+  const head = `<div class="test-head"><span class="badge badge-green">${isSession ? 'Session test' : 'Final exam'}</span>
+    <h2>${esc(c.code)} · ${esc(c.title)}</h2>
+    <p class="muted small">${isSession
+      ? 'Answer any 3 of the 5 questions. Your answers are marked as soon as you submit. Nothing else in PulseGPA is available until you finish.'
+      : `Answer all ${a.items.length} questions. The exam is marked as soon as you submit. Nothing else in PulseGPA is available until you finish.`}</p></div>`;
+  const body = isSession
+    ? a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong><textarea rows="5" placeholder="Write your answer" oninput="testType(${i}, this)">${esc(a.answers[i] || '')}</textarea></div>`).join('')
+    : a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong>${it.options.map((o, j) => {
+        const L = 'ABCD'[j];
+        return `<button type="button" class="test-opt ${a.answers[i] === L ? 'on' : ''}" onclick="testPick(${i}, '${L}')">${L}. ${esc(o)}</button>`;
+      }).join('')}</div>`).join('');
+  return `<div class="test-wrap">${head}${body}<div class="test-foot"><button id="testSubmit" class="btn btn-primary full" onclick="${isSession ? 'submitSessionTest()' : 'submitFinalExam()'}">Submit</button></div></div>`;
+}
+function testResultHtml(t) {
+  const a = t.a, c = t.c, r = a.result;
+  if (a.kind === 'session') {
+    return `<div class="test-wrap"><div class="test-head"><span class="badge badge-green">Session test marked</span>
+      <h2>${r.pct}%</h2>
+      <p class="muted small">Your test average for ${esc(c.code)} is now ${Math.round(getCourseProg(t.code).test)}%. It counts 30% of the course grade.</p></div>
+      ${r.detail.map(d => `<div class="test-q"><strong>${esc(d.q)}</strong><span class="small">Score ${d.score}/100</span><p class="muted small">${esc(d.fb)}</p></div>`).join('')}
+      <div class="test-foot"><button class="btn btn-primary full" onclick="closeTest()">Done</button></div></div>`;
+  }
+  const total = getCourseScore(getCourseProg(t.code));
+  const passed = total >= 40;
+  return `<div class="test-wrap"><div class="test-head"><span class="badge ${passed ? 'badge-green' : 'badge-crimson'}">${passed ? 'Passed' : 'Failed'}</span>
+    <h2>${r.pct}% in the exam</h2>
+    <p class="muted small">${r.correct} of ${r.total} correct. ${esc(c.code)} is graded now: course total ${total}/100 (grade ${scoreToGP(total).grade}), and it is added to your CGPA.</p></div>
+    ${r.detail.map((d, i) => `<div class="test-q"><div class="small"><strong>${i + 1}. ${esc(d.q)}</strong></div><span class="small ${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}
+    <div class="test-foot"><button class="btn btn-primary full" onclick="closeTest()">Done</button></div></div>`;
+}
+function updateTestSubmit() {
+  const t = activeTest(), btn = document.getElementById('testSubmit');
+  if (!t || !btn) return;
+  const a = t.a, n = answeredCount(a);
+  if (a.kind === 'session') { btn.disabled = n < 3 || testMarking; btn.textContent = testMarking ? 'Marking…' : `Submit test (${n}/3 answered)`; }
+  else { btn.disabled = n < a.items.length; btn.textContent = `Submit exam (${n}/${a.items.length} answered)`; }
+}
+function testType(i, el) {
+  const t = activeTest(); if (!t) return;
+  t.a.answers[i] = el.value; saveState(); updateTestSubmit();
+}
+function testPick(i, L) {
+  const t = activeTest(); if (!t) return;
+  t.a.answers[i] = L; saveState(); showTestLock();
+}
+async function submitSessionTest() {
+  const t = activeTest();
+  if (!t || t.a.kind !== 'session' || testMarking) return;
+  const a = t.a, code = t.code;
+  const picks = a.items.map((it, i) => ({ i, ans: (a.answers[i] || '').trim() })).filter(x => x.ans);
+  if (picks.length < 3) return;
+  testMarking = true; updateTestSubmit(); flash('Marking your answers…');
   try {
-    const res = await callGemini(`You are marking a university student's answer.\nQuestion: ${item.q}\nModel answer: ${item.model || '(use your own knowledge)'}\nStudent answer: ${ans}\nScore it from 0 to 100 for accuracy and completeness. Return only JSON: {"score": integer, "feedback": "2 to 3 sentences"}.`, true);
-    item.score = Math.max(0, Math.min(100, Math.round(Number(res.score) || 0)));
-    item.fb = String(res.feedback || '');
-    const scored = q.theory.filter(t => t.score != null);
-    getCourseProg(code).test = scored.reduce((a, t) => a + t.score, 0) / scored.length;
-    saveState(); renderCourseModal(code); updateDashboard(); renderCourses();
-    flash('Marked');
-    notifyIfAway('Theory test marked', `Score ${item.score}/100 for ${code}.`);
+    const list = picks.map(x => `Question ${x.i + 1}: ${a.items[x.i].q}\nModel answer: ${a.items[x.i].model || '(use your own knowledge)'}\nStudent answer: ${x.ans}`).join('\n\n');
+    const res = await callGemini(`You are marking a university student's answers.\n\n${list}\n\nScore each answer from 0 to 100 for accuracy and completeness. Return only JSON: {"marks": [{"question": number, "score": integer, "feedback": "2 sentences"}]}`, true,
+      pushFor('Session test marked', `Your ${code} session test has been marked. Open PulseGPA to see the score.`, 'notifyMarks'));
+    const marks = Array.isArray(res && res.marks) ? res.marks : [];
+    const detail = picks.map(x => {
+      const m = marks.find(mm => Number(mm.question) === x.i + 1) || {};
+      return { q: a.items[x.i].q, score: Math.max(0, Math.min(100, Math.round(Number(m.score) || 0))), fb: String(m.feedback || '') };
+    });
+    const pct = Math.round(detail.reduce((s, d) => s + d.score, 0) / detail.length);
+    const q = quizState(code);
+    q.testScores.push(pct);
+    getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
+    q.sessionDue = false;
+    a.result = { pct, detail };
+    saveState(); showTestLock(); updateDashboard(); renderCourses();
   } catch (e) { flash(aiError(e)); }
+  finally { testMarking = false; updateTestSubmit(); }
 }
-
-function selectOpt(code, i, L) {
-  const q = state.quiz[code];
-  q.examAnswers[i] = L;
-  saveState(); renderCourseModal(code);
-}
-
-function submitExam(code) {
-  const q = state.quiz[code];
-  const total = q.mcq.length;
-  const left = q.mcq.filter((_, i) => !q.examAnswers[i]).length;
+function submitFinalExam() {
+  const t = activeTest();
+  if (!t || t.a.kind !== 'final') return;
+  const a = t.a, code = t.code;
+  const left = a.items.filter((_, i) => !a.answers[i]).length;
   if (left) return flash(left + ' question(s) still unanswered');
   let correct = 0;
-  const detail = q.mcq.map((item, i) => {
-    const your = q.examAnswers[i], ok = your === item.ans;
+  const detail = a.items.map((it, i) => {
+    const your = a.answers[i], ok = your === it.ans;
     if (ok) correct++;
-    return { q: item.q, your, ans: item.ans, ok };
+    return { q: it.q, your, ans: it.ans, ok };
   });
+  const pct = Math.round(correct / a.items.length * 100);
   const p = getCourseProg(code);
-  p.exam = Math.round(correct / total * 100);
-  p.examLast = { pct: p.exam, detail };
-  q.examAnswers = {};
-  saveState(); renderCourseModal(code); updateDashboard(); renderCourses(); checkGpaProgress();
-  flash('Exam submitted: ' + p.exam + '%');
+  p.exam = pct; p.examLast = { pct, detail };
+  quizState(code).examDone = true;
+  a.result = { pct, correct, total: a.items.length, detail };
+  saveState(); showTestLock(); updateDashboard(); renderCourses(); checkGpaProgress();
 }
+function closeTest() {
+  const code = activeTestCode();
+  if (!code) return;
+  quizState(code).active = null;
+  saveState(); showTestLock(); renderCourseModal(code); updateDashboard(); renderCourses();
+}
+document.addEventListener('DOMContentLoaded', () => { try { showTestLock(); } catch (e) {} });
 
 /* ---------- timetable ---------- */
 function renderTimetable() {
@@ -1462,6 +1566,9 @@ function setCurrentTopic(code, topic) {
     state.topics[code] = state.topics[code] || [];
     if (!state.topics[code].includes(topic)) state.topics[code].push(topic);
   }
+  const ac = document.getElementById('aiCourseSelect'), ai = document.getElementById('aiTopicInput');
+  if (ac) ac.value = code;
+  if (ai) ai.value = topic || '';
   saveState();
 }
 function syncTopicFromNote() {
@@ -1545,7 +1652,7 @@ async function clsSend() {
   const notes = clsNoteContext(code, topic);
   const prompt = `You are a patient, precise university study partner for ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity). The student is on the topic "${topic}". Continue the conversation naturally from what was already discussed and from the student's notes below. Explain clearly, with a short example where it helps. ${{short: 'Keep replies under 100 words.', normal: 'Keep replies under 250 words unless asked for more.', detailed: 'Give a thorough reply of up to 500 words.'}[prefsNow().answerLength] || 'Keep replies under 250 words unless asked for more.'} Do not invent references.\n${notes ? '\n' + notes : ''}${prior ? '\nConversation so far:\n' + prior + '\n' : ''}\nStudent: ${q}\nYou:`;
   try {
-    const text = await callGemini(prompt, false);
+    const text = await callGemini(prompt, false, pushFor('New reply in Classroom', `Your question on ${topic} has an answer.`, 'notifyClass'));
     hist.push({ role: 'ai', text });
   } catch (e) {
     hist.push({ role: 'ai', text: aiError(e), error: true, needsKey: !!(e && e.message === 'nokey') });
@@ -1554,7 +1661,6 @@ async function clsSend() {
   clsBusy = false;
   document.getElementById('btnClsSend').disabled = false;
   saveState(); renderClsLog();
-  notifyIfAway('New reply in Classroom', 'Your question has an answer.');
   input.focus();
 }
 async function clsClear() {
@@ -1673,6 +1779,13 @@ function notifySelf(title, body) {
   }).then(r => { if (r.status === 404 || r.status === 410) localStorage.removeItem('pulsegpa_push'); })
     .catch(() => {});
 }
+/* Alert for the server to send when this work finishes, or null if the device or settings do not allow it. */
+function pushFor(title, body, pref) {
+  const sub = savedPushSub();
+  if (!sub || !sub.endpoint) return null;
+  if (pref && prefsNow()[pref] === false) return null;
+  return { subscription: sub, title, body };
+}
 function notifyIfAway(title, body) {
   if (!document.hidden) return;
   const P = prefsNow(), t = String(title).toLowerCase();
@@ -1724,7 +1837,7 @@ Requirements:
 ${NOTE_DETAIL[noteDetailNow()]}
 Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
 Plain English. No markdown symbols, no references, no URLs.`;
-  const data = await callGemini(prompt, true);
+  const data = await callGemini(prompt, true, pushFor('Your notes are ready', `${topic} (${code}) is saved in your Notebook.`, 'notifyNotes'));
   return sanitizeNote(data, topic);
 }
 function sanitizeNote(data, topic) {
@@ -1818,7 +1931,6 @@ async function generateAiNote() {
     document.getElementById('aiOutputCard').style.display = 'block';
     updateDashboard();
     flash('Saved to ' + code + ' in your Notebook');
-    notifyIfAway('Your note is ready', topic);
   } catch (err) {
     flash(aiError(err));
   } finally {
@@ -1872,7 +1984,6 @@ async function generateTopicNotes() {
     saveNote(code, topic, note);
     updateDashboard();
     flash('Notes saved under ' + code);
-    notifyIfAway('Your notes are ready', topic);
     switchTab('notebook');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (e) {

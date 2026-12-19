@@ -5,6 +5,30 @@ const FREE_URL = 'https://text.pollinations.ai/openai';
 const FREE_GET_URL = 'https://text.pollinations.ai/';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent';
 const TIMEOUT_MS = 25000;
+const webpush = require('web-push');
+// Push services PulseGPA may send alerts to (a device's own subscription only).
+const PUSH_HOSTS = [
+  /^https:\/\/fcm\.googleapis\.com\//,
+  /^https:\/\/updates\.push\.services\.mozilla\.com\//,
+  /^https:\/\/web\.push\.apple\.com\//,
+  /^https:\/\/[a-z0-9-]+\.notify\.windows\.com\//
+];
+/* Sends one alert to the device that asked for the work. Runs on the server, so it still
+   arrives when the phone has moved to another app and paused the page. */
+async function notifyDevice(n) {
+  if (!n || !n.subscription || typeof n.subscription.endpoint !== 'string' || !n.subscription.keys) return;
+  if (!PUSH_HOSTS.some(rx => rx.test(n.subscription.endpoint))) return;
+  try {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT || 'https://pulsegpa.vercel.app',
+      process.env.VAPID_PUBLIC_KEY,
+      process.env.VAPID_PRIVATE_KEY
+    );
+    await webpush.sendNotification(n.subscription,
+      JSON.stringify({ title: String(n.title || 'PulseGPA').slice(0, 80), body: String(n.body || '').slice(0, 240) }),
+      { TTL: 3600 });
+  } catch (e) { console.log('push failed:', e && e.statusCode, e && e.message); }
+}
 
 async function viaFreePost(prompt, system) {
   const r = await fetch(FREE_URL, {
@@ -104,17 +128,21 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
-  const { prompt, json } = req.body || {};
+  const { prompt, json, notify } = req.body || {};
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) {
     return res.status(400).json({ error: 'prompt' });
   }
   try {
     const text = await getText(prompt, !!json);
+    let out;
     if (json) {
-      try { return res.status(200).json({ json: parseJsonReply(text) }); }
+      try { out = { json: parseJsonReply(text) }; }
       catch (e) { return res.status(502).json({ error: 'invalid_json' }); }
+    } else {
+      out = { text };
     }
-    return res.status(200).json({ text });
+    await notifyDevice(notify);
+    return res.status(200).json(out);
   } catch (e) {
     console.log('api/ai failed:', e && e.message);
     return res.status(502).json({ error: 'upstream', detail: String(e && e.message || '').slice(0, 200) });
