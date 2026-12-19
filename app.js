@@ -354,16 +354,17 @@ async function gateSubmit() {
   await startCloud(res.data.user);
 }
 /* A confident pop-up with one button. Resolves when the button is pressed. */
-function showPopup(title, bodyHtml, okLabel) {
+function showPopup(title, bodyHtml, okLabel, altLabel) {
   return new Promise(resolve => {
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop reg-pop-backdrop';
     wrap.style.cssText = 'display:flex;z-index:990;';
     wrap.innerHTML = `<div class="modal-sheet small-sheet reg-pop" role="dialog" aria-modal="true">
       <h3>${esc(title)}</h3><div class="pop-body">${bodyHtml}</div>
-      <button class="btn btn-primary full" type="button" id="popOk">${esc(okLabel || 'OK')}</button></div>`;
+      <div class="pop-actions"><button class="btn btn-ghost" type="button" id="popAlt" ${altLabel ? '' : 'hidden'}>${esc(altLabel || '')}</button><button class="btn btn-primary" type="button" id="popOk">${esc(okLabel || 'OK')}</button></div></div>`;
     document.body.appendChild(wrap);
-    wrap.querySelector('#popOk').onclick = () => { wrap.remove(); resolve(); };
+    wrap.querySelector('#popOk').onclick = () => { wrap.remove(); resolve('ok'); };
+    wrap.querySelector('#popAlt').onclick = () => { wrap.remove(); resolve('alt'); };
   });
 }
 const COPY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -1208,7 +1209,8 @@ function testFormHtml(t) {
         const on = a.answers[i] === L;
         return `<button type="button" role="checkbox" aria-checked="${on}" class="test-opt ${on ? 'on' : ''}" onclick="testPick(${i}, '${L}')"><span class="tick-box">${on ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span><span>${L}. ${esc(o)}</span></button>`;
       }).join('')}</div>`).join('');
-  return `<div class="test-wrap">${head}${body}<div class="test-foot"><button id="testSubmit" class="btn btn-primary full" onclick="${isSession ? 'submitSessionTest()' : 'submitFinalExam()'}">Submit</button></div></div>`;
+  const skip = isSession ? '<button class="btn btn-ghost full" type="button" onclick="skipSessionTest()">Skip for now (counts as 0)</button>' : '';
+  return `<div class="test-wrap">${head}${body}<div class="test-foot">${skip}<button id="testSubmit" class="btn btn-primary full" onclick="${isSession ? 'submitSessionTest()' : 'submitFinalExam()'}">Submit</button></div></div>`;
 }
 function testResultHtml(t) {
   const a = t.a, c = t.c, r = a.result;
@@ -1267,6 +1269,26 @@ async function submitSessionTest() {
     saveState(); showTestLock(); updateDashboard(); renderCourses();
   } catch (e) { flash(aiError(e)); }
   finally { testMarking = false; updateTestSubmit(); }
+}
+function skipSessionTest() {
+  const t = activeTest();
+  if (!t || t.a.kind !== 'session' || testMarking) return;
+  const a = t.a, code = t.code;
+  const answered = a.items.map((it, i) => ({ q: it.q, answered: !!(a.answers[i] || '').trim() }));
+  const count = answered.filter(x => x.answered).length;
+  const q = quizState(code);
+  q.testScores.push(0);
+  getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
+  q.sessionDue = false;
+  const topic = getCourseProg(code).lastTopic || '';
+  q.lastSession = { at: new Date().toDateString(), pct: 0, skipped: true, answered: count, total: a.items.length, questions: answered, topic, detail: answered.map(x => ({ q: x.q, score: 0, fb: x.answered ? 'Not marked: this session test was skipped.' : 'Not answered.' })) };
+  q.active = null;
+  saveState(); showTestLock(); renderCourseModal(code); updateDashboard(); renderCourses();
+  const list = answered.map((x, i) => '<li>' + (i + 1) + '. ' + esc(x.q) + ' <span class="' + (x.answered ? 'g' : 'r') + '">' + (x.answered ? 'Answered' : 'Not answered') + '</span></li>').join('');
+  const body = '<p>You answered <strong>' + count + ' of ' + a.items.length + '</strong> session questions for ' + esc(code) + '. This session is recorded as <strong>0</strong> in your tests grade.</p>' +
+    '<ol class="pop-list">' + list + '</ol>' +
+    '<p class="muted small">Please review the topic before your next class' + (topic ? ': ' + esc(topic) : '') + '.</p>';
+  showPopup('Session test skipped', body, 'OK', topic ? 'Read notes' : '').then(r => { if (r === 'alt' && topic) openTopicNote(code, topic); });
 }
 function submitFinalExam() {
   const t = activeTest();
@@ -1443,6 +1465,7 @@ function stopAndLogTimer() {
 }
 /* Starting a class: check in, start the timer, and the AI lecturer teaches the next topic in the week plan. */
 async function startClass(code, topic, mode) {
+  if (code && topic) { try { getCourseProg(code).lastTopic = topic; } catch (e) { /* ignore */ } }
   const c = findCourse(code);
   if (!c) return;
   if (testLocked()) return showTestLock();

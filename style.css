@@ -849,3 +849,9 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .test-opt.on .tick-box { background: #d7263d; border-color: #d7263d; color: #fff; }
 
 .cls-foot-list { margin-top: 18px; }
+
+.pop-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.pop-actions .btn { flex: 1; }
+.pop-list { padding-left: 20px; margin: 8px 0; display: grid; gap: 6px; font-size: 13px; }
+.pop-list .g { color: #4ade80; font-weight: 600; }
+.pop-list .r { color: #ff8a95; font-weight: 600; }
