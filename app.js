@@ -253,6 +253,8 @@ async function initCloudSync() {
   if (!cloudUser) cloudUser = loadAccount();
   dbLive = false;
   renderAccount();
+  // A brand-new device with no account: show registration first (not sign-in).
+  if (!cloudUser && !(state.reg && state.reg.done)) openGate('up');
 }
 
 const ACCOUNT_ERRORS = {
@@ -294,6 +296,7 @@ function refreshAll() {
 }
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
+  if (step === 'up') { gate.mode = 'up'; step = 'signin'; }
   gate.step = step;
   if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; gate.sem = (state.reg && state.reg.semester) || ''; }
   let el = document.getElementById('authGate');
@@ -318,7 +321,7 @@ function gateMsg(text) { const m = document.getElementById('gMsg'); if (m) m.tex
 function gateSigninHtml() {
   const up = gate.mode === 'up';
   return `<p class="gate-brand">Pulse<span>GPA</span></p>
-    <h2 id="gateTitle">${up ? 'Create your account' : 'Sign in'}</h2>
+    <h2 id="gateTitle">${up ? 'Register' : 'Sign in'}</h2>
     <p class="muted small">${up ? 'Use your name and Gmail address. Your school registration number is given to you when the account is created.' : 'Sign in with the registration number given to you by PulseGPA.'}</p>
     <div class="seg" role="tablist">
       <button type="button" class="${up ? '' : 'on'}" onclick="gateMode('in')">Sign in</button>
