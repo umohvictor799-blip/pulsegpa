@@ -264,7 +264,8 @@ function migrateRegistration() {
 }
 function refreshAll() {
   populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); renderTimetable();
-  populateClassroom(); updateNavBadges(); renderAccount();
+  if (document.getElementById('tab-classroom').classList.contains('active')) tgOpen();
+  updateNavBadges(); renderAccount();
 }
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
@@ -683,7 +684,7 @@ function askConfirm(message) {
     no.style.cssText = 'padding:9px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;cursor:pointer';
     const yes = document.createElement('button');
     yes.type = 'button'; yes.textContent = 'Confirm';
-    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#2f8f83;color:#fff;font-weight:600;cursor:pointer';
+    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#d7263d;color:#fff;font-weight:600;cursor:pointer';
     const done = v => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = e => { if (e.key === 'Escape') done(false); };
     no.onclick = () => done(false);
@@ -749,7 +750,7 @@ function switchTab(id) {
   if (id === 'courses') renderCourses();
   if (id === 'timetable') renderTimetable();
   if (id === 'notebook') renderNotebook();
-  if (id === 'classroom') populateClassroom();
+  if (id === 'classroom') tgOpen(); else tgStop();
   if (id === 'ai') {
     const cc = document.getElementById('aiCourseSelect');
     if (cc && state.cls.code) cc.value = state.cls.code;
@@ -758,6 +759,7 @@ function switchTab(id) {
   }
   updateNavBadges();
   moveNavIndicator();
+  goTop();
 }
 
 function updateDashboard() {
@@ -1294,7 +1296,7 @@ function askText(label, multiline) {
     lab.style.cssText = 'font-weight:600';
     lab.textContent = label;
     const field = document.createElement(multiline ? 'textarea' : 'input');
-    field.style.cssText = 'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:#0a0a0f;color:inherit;font:inherit';
+    field.style.cssText = 'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:#0b0b0c;color:inherit;font:inherit';
     if (multiline) field.rows = 6; else field.type = 'text';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end';
@@ -1303,7 +1305,7 @@ function askText(label, multiline) {
     no.style.cssText = 'padding:9px 16px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;cursor:pointer';
     const yes = document.createElement('button');
     yes.type = 'button'; yes.textContent = 'Save';
-    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#2f8f83;color:#fff;font-weight:600;cursor:pointer';
+    yes.style.cssText = 'padding:9px 16px;border-radius:10px;border:0;background:#d7263d;color:#fff;font-weight:600;cursor:pointer';
     const done = v => { wrap.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = e => { if (e.key === 'Escape') done(null); };
     no.onclick = () => done(null);
@@ -1423,6 +1425,7 @@ function closeLecture() {
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
 function renderLecture(code, topic, note, lastTopic, error) {
+  setTimeout(goTop, 0);
   const el = openLectureShell();
   const c = findCourse(code) || { code, title: code };
   const day = DAYS[(new Date().getDay() + 6) % 7];
@@ -1582,7 +1585,7 @@ function gateScheduleHtml() {
   const s = gate.sched || (gate.sched = { times: ['morning', 'afternoon'], days: [], perDay: 2 });
   const timeRow = k => `<label class="pick"><input type="checkbox" value="${k}" ${s.times.includes(k) ? 'checked' : ''} onchange="gateSchedTick(this,'times')" /><span><b>${CLASS_BLOCKS[k][2]}</b><small>${CLASS_BLOCKS[k][0]} – ${CLASS_BLOCKS[k][1]}</small></span></label>`;
   const dayRow = d => `<label class="pick"><input type="checkbox" value="${d}" ${s.days.includes(d) ? 'checked' : ''} onchange="gateSchedTick(this,'days')" /><span><b>${d}</b></span></label>`;
-  const perDay = n => `<button type="button" class="btn btn-ghost btn-sm" style="flex:1;${s.perDay === n ? 'background:rgba(47,143,131,.35);border-color:#2f8f83;' : ''}" onclick="gateSchedPerDay(${n})">${n}</button>`;
+  const perDay = n => `<button type="button" class="btn btn-ghost btn-sm" style="flex:1;${s.perDay === n ? 'background:rgba(215,38,61,.35);border-color:#d7263d;' : ''}" onclick="gateSchedPerDay(${n})">${n}</button>`;
   return `<p class="gate-step">Your timetable</p>
     <h2 id="gateTitle">When are your classes?</h2>
     <p class="muted small">Choose the times that suit you and how many lectures you have a day. If you pick no days, classes run Monday to Friday. The timetable is arranged for you, and you can change it later.</p>
@@ -1809,13 +1812,6 @@ function updateNavBadges() {
 }
 
 /* ---------- Classroom: a study chat that picks up the topic and notes you are on ---------- */
-let clsBusy = false;
-function clsTopicList(code) {
-  const course = findCourse(code);
-  const own = state.topics[code] || [];
-  const defaults = Array.from({ length: 12 }, (_, i) => topicFor(course, i + 1));
-  return [...new Set([...own, ...defaults])];
-}
 /* One current topic for the whole app. Choosing it anywhere (Note Studio, Classroom,
    a timetable slot, a course) sets it everywhere, and it is added to the Classroom list. */
 function setCurrentTopic(code, topic) {
@@ -1833,100 +1829,6 @@ function setCurrentTopic(code, topic) {
 }
 function syncTopicFromNote() {
   setCurrentTopic(document.getElementById('aiCourseSelect').value, document.getElementById('aiTopicInput').value.trim());
-}
-function populateClassroom() {
-  const cc = document.getElementById('clsCourse');
-  if (!cc) return;
-  if (!state.cls.code || !findCourse(state.cls.code)) state.cls.code = state.timer.code || (myCourses()[0] || COURSES[0]).code;
-  cc.innerHTML = myCourses().map(c => `<option value="${c.code}">${c.code} · ${esc(c.title)}</option>`).join('');
-  cc.value = state.cls.code;
-  const sel = document.getElementById('clsTopicSelect');
-  sel.innerHTML = clsTopicList(state.cls.code).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
-  if (state.cls.topic) {
-    if (![...sel.options].some(o => o.value === state.cls.topic)) sel.insertAdjacentHTML('afterbegin', `<option value="${esc(state.cls.topic)}">${esc(state.cls.topic)}</option>`);
-    sel.value = state.cls.topic;
-  }
-  const bar = document.getElementById('clsNotesBar');
-  if (bar) {
-    bar.hidden = !state.cls.topic;
-    document.getElementById('clsNotesTopic').textContent = state.cls.topic || '';
-  }
-  renderClsLog();
-}
-function clsTopic() {
-  return document.getElementById('clsTopicSelect').value || state.cls.topic || '';
-}
-function clsCourseChanged() {
-  state.cls.code = document.getElementById('clsCourse').value;
-  state.cls.topic = '';
-  saveState();
-  populateClassroom();
-}
-function clsTopicChanged() {
-  setCurrentTopic(state.cls.code, document.getElementById('clsTopicSelect').value);
-  populateClassroom();
-}
-function clsNoteContext(code, topic) {
-  const notes = state.notes.filter(n => n.code === code && n.body);
-  if (!notes.length) return '';
-  const pick = notes.find(n => n.topic === topic) || notes[notes.length - 1];
-  return `Notes the student saved on "${pick.topic}":\n${String(pick.body).slice(0, 1800)}\n`;
-}
-function renderClsLog() {
-  const log = document.getElementById('clsLog');
-  if (!log) return;
-  const msgs = state.chat[state.cls.code] || [];
-  const bubbles = msgs.map(m => {
-    const action = '';
-    return `<div class="cls-msg ${m.role === 'user' ? 'user' : 'ai'}${m.error ? ' error' : ''}">${esc(m.text)}${action}</div>`;
-  }).join('');
-  const typing = clsBusy ? '<div class="cls-msg ai typing" aria-label="Typing"><span></span><span></span><span></span></div>' : '';
-  log.innerHTML = (msgs.length || clsBusy)
-    ? bubbles + typing
-    : '<div class="cls-empty">Ask about the topic you just covered. Your saved notes for this course are used as context.</div>';
-  log.scrollTop = log.scrollHeight;
-}
-function clsKey(e) {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); clsSend(); }
-}
-function clsGrow(el) {
-  el.style.height = 'auto';
-  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
-}
-async function clsSend() {
-  if (clsBusy) return;
-  const input = document.getElementById('clsInput');
-  const q = input.value.trim();
-  if (!q) return;
-  const code = state.cls.code;
-  const course = findCourse(code);
-  const topic = clsTopic() || course.title;
-  const hist = (state.chat[code] = state.chat[code] || []);
-  const prior = hist.slice(-10).map(m => `${m.role === 'user' ? 'Student' : 'You'}: ${m.text}`).join('\n');
-  hist.push({ role: 'user', text: q });
-  input.value = '';
-  clsGrow(input);
-  clsBusy = true;
-  document.getElementById('btnClsSend').disabled = true;
-  saveState(); renderClsLog();
-  const notes = clsNoteContext(code, topic);
-  const prompt = `You are a patient, precise university study partner for ${course.code} "${course.title}" (${course.level} level, Nigerian university, B.Tech. Cybersecurity). The student is on the topic "${topic}". Continue the conversation naturally from what was already discussed and from the student's notes below. Explain clearly, with a short example where it helps. ${{short: 'Keep replies under 100 words.', normal: 'Keep replies under 250 words unless asked for more.', detailed: 'Give a thorough reply of up to 500 words.'}[prefsNow().answerLength] || 'Keep replies under 250 words unless asked for more.'} Do not invent references.\n${notes ? '\n' + notes : ''}${prior ? '\nConversation so far:\n' + prior + '\n' : ''}\nStudent: ${q}\nYou:`;
-  try {
-    const text = await callGemini(prompt, false, pushFor('New reply in Classroom', `Your question on ${topic} has an answer.`, 'notifyClass'));
-    hist.push({ role: 'ai', text });
-  } catch (e) {
-    hist.push({ role: 'ai', text: aiError(e), error: true, needsKey: !!(e && e.message === 'nokey') });
-  }
-  if (hist.length > 60) hist.splice(0, hist.length - 60);
-  clsBusy = false;
-  document.getElementById('btnClsSend').disabled = false;
-  saveState(); renderClsLog();
-  input.focus();
-}
-async function clsClear() {
-  if (!(await askConfirm("Clear this course's chat?"))) return;
-  state.chat[state.cls.code] = [];
-  saveState(); renderClsLog();
 }
 
 /* ---------- boot-time data safety ---------- */
@@ -2141,31 +2043,35 @@ function saveNote(code, topic, note) {
 function noteTime(n) {
   return new Date(n.savedAt || n.id).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
+/* Every saved or generated note is laid out as a PDF-style page (same look as the lecture). */
 function noteHtml(n) {
+  const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
+  let when = '';
+  try { when = noteTime(n); } catch (e) { when = ''; }
+  const head = `<header class="doc-head"><div class="doc-kicker">${esc(c.code)}${c.title && c.title !== c.code ? ' · ' + esc(c.title) : ''}</div><h1>${esc(n.title || n.topic || 'Study note')}</h1><div class="doc-meta">${esc(when)}</div></header>`;
+  if (!Array.isArray(n.sections) || !n.sections.length) {
+    return `<article class="doc-page">${head}<section class="doc-sec"><p style="white-space:pre-wrap">${esc(n.body || '')}</p></section><footer class="doc-foot">Pulse GPA · ${esc(c.code)} · Study notes</footer></article>`;
+  }
   const parts = [];
-  if (n.overview) parts.push(`<p class="note-p note-lead">${esc(n.overview)}</p>`);
-  (n.sections || []).forEach((sec, i) => {
-    parts.push(`<h3 class="note-h2">${i + 1}. ${esc(sec.heading)}</h3>`);
-    if (sec.explanation) parts.push(`<p class="note-p">${esc(sec.explanation)}</p>`);
-    if (sec.points && sec.points.length) parts.push(`<ul class="note-ul">${sec.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`);
-    (sec.subtopics || []).forEach(t => {
-      parts.push(`<h4 class="note-h">${esc(t.heading)}</h4>`);
-      if (t.explanation) parts.push(`<p class="note-p">${esc(t.explanation)}</p>`);
-      if (t.keyPoints && t.keyPoints.length) parts.push(`<ul class="note-ul">${t.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>`);
-      if (t.example) parts.push(`<div class="note-example"><strong>Example.</strong> ${esc(t.example)}</div>`);
+  if (n.overview) parts.push(`<p class="doc-lead">${esc(n.overview)}</p>`);
+  n.sections.forEach((sec, i) => {
+    let s = `<section class="doc-sec"><h2>${i + 1}. ${esc(sec.heading)}</h2>`;
+    if (sec.explanation) s += `<p>${esc(sec.explanation)}</p>`;
+    if (sec.points && sec.points.length) s += `<ul>${sec.points.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`;
+    (sec.subtopics || []).forEach((t, j) => {
+      s += `<h3>${i + 1}.${j + 1} ${esc(t.heading)}</h3>`;
+      if (t.explanation) s += `<p>${esc(t.explanation)}</p>`;
+      if (t.keyPoints && t.keyPoints.length) s += `<ul>${t.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>`;
+      if (t.example) s += `<blockquote class="doc-ex"><strong>Worked example.</strong> ${esc(t.example)}</blockquote>`;
     });
+    parts.push(s + '</section>');
   });
-  if (n.keyTerms && n.keyTerms.length) parts.push(`<h3 class="note-h2">Key terms</h3><dl class="note-terms">${n.keyTerms.map(k => `<dt>${esc(k.term)}</dt><dd>${esc(k.meaning)}</dd>`).join('')}</dl>`);
-  if (n.reviewQuestions && n.reviewQuestions.length) parts.push(`<h3 class="note-h2">Questions to test yourself</h3><ol class="note-ol">${n.reviewQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ol>`);
-  if (!parts.length) parts.push(`<p class="note-p" style="white-space:pre-wrap">${esc(n.body || '')}</p>`);
-  return parts.join('');
+  if (n.keyTerms && n.keyTerms.length) parts.push(`<section class="doc-sec"><h2>Key terms</h2><dl class="doc-terms">${n.keyTerms.map(k => `<dt>${esc(k.term)}</dt><dd>${esc(k.meaning)}</dd>`).join('')}</dl></section>`);
+  if (n.reviewQuestions && n.reviewQuestions.length) parts.push(`<section class="doc-sec"><h2>Questions to test yourself</h2><ol>${n.reviewQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ol></section>`);
+  return `<article class="doc-page">${head}${parts.join('')}<footer class="doc-foot">Pulse GPA · ${esc(c.code)} · Study notes</footer></article>`;
 }
-function askAboutNote(id) {
-  const n = state.notes.find(x => x.id === id);
-  if (!n || !findCourse(n.code)) return flash('Open a course note to ask about it.');
-  setCurrentTopic(n.code, n.topic);
-  switchTab('classroom');
-}
+/* Asking about a note now opens the note page, where the question box is. */
+function askAboutNote(id) { openNote(id); }
 
 async function generateAiNote() {
   const code = document.getElementById('aiCourseSelect').value;
@@ -2197,32 +2103,26 @@ function copyAiDraft() {
   flash('Copied!');
 }
 
+/* Notes are kept in course boxes: one box per course, with the course name in bold.
+   Tap a box for that course's notes; tap a note to read it and ask about it. */
 function renderNotebook() {
   const q = (document.getElementById('noteSearch').value || '').toLowerCase();
   const list = state.notes.filter(n => [n.topic, n.title, n.body, n.code].some(v => String(v || '').toLowerCase().includes(q)));
   const el = document.getElementById('notebookList');
-  if (!list.length) {
-    el.innerHTML = '<div class="glass muted">No saved notes yet. Generate one from Classroom or Note Studio and it is saved here automatically.</div>';
-    return;
-  }
+  el.onclick = e => {
+    const cube = e.target.closest('[data-code]');
+    if (cube) openCourseNotes(cube.dataset.code);
+  };
+  if (!state.notes.length) { el.innerHTML = '<div class="glass muted">No saved notes yet. Generate one in Note Studio or in a class and it is saved here, in a box for its course.</div>'; return; }
+  if (!list.length) { el.innerHTML = '<div class="glass muted">No notes match your search.</div>'; return; }
   const groups = new Map();
   list.forEach(n => { if (!groups.has(n.code)) groups.set(n.code, []); groups.get(n.code).push(n); });
-  el.innerHTML = Array.from(groups.entries()).map(([code, notes]) => {
+  el.innerHTML = '<div class="nb-cubes">' + Array.from(groups.entries()).map(([code, notes]) => {
     const course = findCourse(code);
-    const head = `<span class="badge badge-green">${esc(code)}</span> <strong>${esc(course ? course.title : 'General notes')}</strong>`;
-    return `<section class="note-group">
-      <div class="note-group-head">${head}<small class="muted">${notes.length} note${notes.length === 1 ? '' : 's'}</small></div>
-      ${notes.map(n => `<details class="glass note-card">
-        <summary><span class="note-topic">${esc(n.topic)}</span><small class="muted">Saved ${esc(noteTime(n))}</small></summary>
-        <div class="note-body">${noteHtml(n)}</div>
-        <div class="btn-row">
-          ${findCourse(n.code) ? `<button class="btn btn-ghost btn-sm" onclick="askAboutNote(${n.id})">Ask about this</button>` : ''}
-          <button class="btn btn-ghost btn-sm" onclick="copyNote(${n.id})">Copy</button>
-          <button class="btn btn-danger btn-sm" onclick="deleteNote(${n.id})">Delete</button>
-        </div>
-      </details>`).join('')}
-    </section>`;
-  }).join('');
+    const title = course ? course.title : 'General notes';
+    const count = notes.length + ' note' + (notes.length === 1 ? '' : 's');
+    return `<button class="nb-cube" type="button" data-code="${esc(code)}"><span class="nb-cube-code">${esc(code || 'GENERAL')}</span><strong class="nb-cube-title">${esc(title)}</strong><small class="muted">${count} · latest: ${esc(notes[0].topic)}</small></button>`;
+  }).join('') + '</div>';
 }
 
 async function generateTopicNotes() {
@@ -2489,14 +2389,13 @@ function renderHome() {
     hdr.insertAdjacentElement('afterend', home);
   }
   const running = state.timer && state.timer.running;
-  home.innerHTML = (running ? '<button class="btn btn-primary full go-back-btn" type="button" onclick="goBackToClass()">Go back to ' + (state.timer.mode === 'self' ? 'your study session' : 'class (live now)') + '</button>' : '') +
-    '<button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>';
+  home.innerHTML = running ? '<button class="btn btn-primary full go-back-btn" type="button" onclick="goBackToClass()">Go back to ' + (state.timer.mode === 'self' ? 'your study session' : 'class (live now)') + '</button>' : '';
   ensureNotifButton();
 }
 
 /* ---------- Activity: what you did, day by day, with pie charts ---------- */
 const ACT_LABEL = { class: 'Class', self: 'Study room', note: 'Note', question: 'Question', test: 'Test' };
-const PIE_COLORS = ['#2f8f83', '#f59e0b', '#60a5fa', '#f472b6', '#a78bfa', '#34d399', '#fb7185', '#facc15'];
+const PIE_COLORS = ['#d7263d', '#f59e0b', '#60a5fa', '#f472b6', '#a78bfa', '#34d399', '#fb7185', '#facc15'];
 const DAILY_GOAL_MIN = 90;
 let activityDay = '';
 function logActivity(entry) {
@@ -2549,6 +2448,22 @@ function openActivity() {
   el.hidden = false;
   renderActivity();
 }
+/* Date and time of an entry, in Lagos time. */
+function stampLabel(at) {
+  try { return new Date(at).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+}
+/* Opens the topic's saved note; writes and saves it first if the topic has none yet. */
+async function openTopicNote(code, topic) {
+  const saved = state.notes.find(n => n.code === code && n.topic === topic);
+  if (saved) { closeActivity(); return openNote(saved.id); }
+  flash('Writing your note…');
+  try {
+    const note = await buildNote(code, topic, 'standard');
+    const s = saveNote(code, topic, note);
+    closeActivity();
+    openNote(s.id);
+  } catch (err) { flash(aiError(err)); }
+}
 function closeActivity() { const el = document.getElementById('activityModal'); if (el) el.hidden = true; }
 function setActivityDay(k) { activityDay = k; renderActivity(); }
 function resumeTopic(code, topic) {
@@ -2581,12 +2496,19 @@ function renderActivity() {
     const detail = e.type === 'question' ? '' : (e.topic || '');
     const open = (e.type === 'class' || e.type === 'self') && e.code && e.topic && activityDay === today
       ? '<button class="btn btn-ghost btn-sm" type="button" onclick="resumeTopic(\'' + e.code + '\',\'' + String(e.topic).replace(/'/g, "\\'") + '\')">Go back</button>' : '';
-    return '<div class="act-item"><span class="act-time">' + timeLabel(e.at) + '</span><div style="flex:1;min-width:0"><span class="badge">' + esc(ACT_LABEL[e.type] || e.type) + '</span>' +
+    const link = e.type !== 'question' && e.code && e.topic ? ' act-link' : '';
+    const dataAttr = link ? ' data-topic-code="' + esc(e.code) + '" data-topic="' + esc(e.topic) + '"' : '';
+    return '<div class="act-item' + link + '"' + dataAttr + '><span class="act-time">' + stampLabel(e.at) + '</span><div style="flex:1;min-width:0"><span class="badge">' + esc(ACT_LABEL[e.type] || e.type) + '</span>' +
       (e.mins ? ' <span class="muted small">' + e.mins + ' min</span>' : '') +
       '<div class="small" style="margin-top:4px;overflow-wrap:anywhere">' + esc(what) + '</div>' +
       (detail ? '<div class="muted small" style="overflow-wrap:anywhere">' + esc(detail) + '</div>' : '') +
       (open ? '<div style="margin-top:6px">' + open + '</div>' : '') + '</div></div>';
   }).join('');
+  el.onclick = e => {
+    if (e.target.closest('button')) return;
+    const row = e.target.closest('[data-topic-code]');
+    if (row) openTopicNote(row.dataset.topicCode, row.dataset.topic);
+  };
   el.innerHTML = '<div class="test-wrap">' +
     '<div class="test-head"><div class="row-between"><span class="badge badge-green">Activity</span><button class="icon-btn" type="button" onclick="closeActivity()" aria-label="Close">&times;</button></div>' +
     '<h2>' + esc(dateTitle) + '</h2></div>' +
@@ -2701,3 +2623,396 @@ async function goBackToClass() {
     renderLecture(t.code, t.topic, note, last);
   } catch (err) { renderLecture(t.code, t.topic, null, last, aiError(err)); }
 }
+/* ---------- Classroom: student-to-student chat, laid out like a messaging app ---------- */
+let tgView = 'list', tgPeer = null, tgMsgs = [], tgSince = 0, tgData = { me: null, chats: [], incoming: [], outgoing: [] }, tgTimer = null, tgTick = 0, tgSending = false;
+function tgInitial(name) { return esc(String(name || '?').trim().charAt(0).toUpperCase() || '?'); }
+function tgTime(at) {
+  if (!at) return '';
+  try { return new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+}
+function tgSignedOut() {
+  tgStop();
+  document.getElementById('tgRoot').innerHTML = `<div class="tg-empty-card glass">
+    <strong>Sign in to use the Classroom</strong>
+    <p class="muted small">Chat with classmates one-to-one. Sign in so your classroom is saved to your account.</p>
+    <button class="btn btn-primary" type="button" onclick="openGate('signin')">Sign in</button></div>`;
+}
+function tgOpen() {
+  if (!cloudUser) return tgSignedOut();
+  tgStart();
+  tgRefreshList();
+}
+function tgStart() {
+  if (tgTimer) return;
+  tgTimer = setInterval(() => {
+    if (document.hidden) return;
+    tgTick++;
+    if (tgView === 'chat' && tgPeer && !tgSending) tgLoadMessages(false);
+    else if (tgView === 'list' && tgTick % 2 === 0) tgRefreshList();
+  }, 3000);
+}
+function tgStop() { clearInterval(tgTimer); tgTimer = null; }
+
+async function tgApi(method, query, payload) {
+  const opts = { method, credentials: 'same-origin', headers: {} };
+  if (payload) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(payload); }
+  let r;
+  try { r = await fetch('/api/classroom' + (query || ''), opts); }
+  catch (e) { return { ok: false, status: 0, data: {} }; }
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+
+async function tgRefreshList() {
+  const r = await tgApi('GET', '?action=list');
+  if (r.status === 401) return tgSignedOut();
+  if (!r.ok) return;
+  tgData = r.data;
+  if (tgView === 'list') tgRenderList();
+}
+
+function tgRenderList() {
+  const root = document.getElementById('tgRoot');
+  if (!root) return;
+  const { chats, incoming, outgoing } = tgData;
+  const reqs = incoming.map(p => `<div class="tg-req">
+      <div class="tg-avatar">${tgInitial(p.fullName)}</div>
+      <div class="tg-req-text"><strong>${esc(p.fullName)}</strong><small class="muted">${esc(p.reg)} wants to chat</small></div>
+      <div class="tg-req-actions"><button class="btn btn-primary btn-sm" type="button" onclick="tgRespond(${p.linkId}, true)">Accept</button><button class="btn btn-ghost btn-sm" type="button" onclick="tgRespond(${p.linkId}, false)">Decline</button></div>
+    </div>`).join('');
+  const sent = outgoing.map(p => `<div class="tg-req waiting"><div class="tg-avatar">${tgInitial(p.fullName)}</div><div class="tg-req-text"><strong>${esc(p.fullName)}</strong><small class="muted">${esc(p.reg)} · request sent, waiting</small></div></div>`).join('');
+  const rows = chats.map(c => `<button class="tg-row" type="button" data-user="${esc(c.userId)}" data-name="${esc(c.fullName)}" data-reg="${esc(c.reg)}" data-link="${c.linkId}">
+      <div class="tg-avatar">${tgInitial(c.fullName)}</div>
+      <div class="tg-row-text"><div class="tg-row-top"><strong>${esc(c.fullName)}</strong><small class="muted">${esc(tgTime(c.at))}</small></div><small class="muted tg-preview">${c.last ? esc(c.last) : esc(c.reg || 'Say hello')}</small></div>
+    </button>`).join('');
+  const empty = !chats.length && !incoming.length && !outgoing.length
+    ? '<div class="tg-empty"><strong>No chats yet</strong><p class="muted small">Tap Add user, then enter the classmate\'s Gmail, username and reg number. They accept the request and you can start talking.</p></div>'
+    : '';
+  root.innerHTML = `<div class="tg-top">
+      <div><span class="label">CLASSROOM</span><strong class="tg-title">Chats</strong></div>
+      <button class="btn btn-primary btn-sm" type="button" onclick="openAddUser()">+ Add user</button>
+    </div>
+    <div class="tg-list">
+      ${reqs || sent ? `<div class="tg-section"><small class="muted">Requests</small>${reqs}${sent}</div>` : ''}
+      ${chats.length ? `<div class="tg-section"><small class="muted">Chats</small>${rows}</div>` : ''}
+      ${empty}
+    </div>`;
+  root.onclick = e => {
+    const row = e.target.closest('.tg-row');
+    if (row) openTgChat(row.dataset.user, row.dataset.name, row.dataset.reg, Number(row.dataset.link));
+  };
+}
+
+async function tgRespond(linkId, accept) {
+  const r = await tgApi('POST', '', { action: 'respond', linkId, accept });
+  if (r.status === 401) return tgSignedOut();
+  if (!r.ok) return flash('That request could not be updated.');
+  flash(accept ? 'Chat added. You can talk now.' : 'Request declined.');
+  tgRefreshList();
+}
+
+function openTgChat(userId, name, reg, linkId) {
+  tgView = 'chat';
+  tgPeer = { userId, name, reg, linkId };
+  tgMsgs = []; tgSince = 0;
+  tgRenderChat();
+  tgLoadMessages(true);
+  goTop();
+}
+function tgBackToList() {
+  tgView = 'list'; tgPeer = null; tgMsgs = [];
+  tgRefreshList();
+  tgRenderList();
+}
+
+function tgRenderChat() {
+  const root = document.getElementById('tgRoot');
+  if (!root || !tgPeer) return;
+  root.innerHTML = `<div class="tg-chat">
+      <div class="tg-top tg-chat-top">
+        <button class="tg-back" type="button" aria-label="Back to chats" onclick="tgBackToList()">&#8592;</button>
+        <div class="tg-avatar small">${tgInitial(tgPeer.name)}</div>
+        <div class="tg-peer"><strong>${esc(tgPeer.name)}</strong><small class="muted">${esc(tgPeer.reg)}</small></div>
+      </div>
+      <div id="tgMsgs" class="tg-msgs" aria-live="polite"></div>
+      <form class="tg-compose" onsubmit="tgSend(event)">
+        <textarea id="tgInput" rows="1" maxlength="1000" placeholder="Message" aria-label="Message" oninput="clsGrow(this)" onkeydown="tgKey(event)"></textarea>
+        <button class="tg-send" id="btnTgSend" type="submit" aria-label="Send">&#10148;</button>
+      </form>
+    </div>`;
+  tgPaint(true);
+}
+function tgPaint(force) {
+  const box = document.getElementById('tgMsgs');
+  if (!box) return;
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+  box.innerHTML = tgMsgs.length
+    ? tgMsgs.map(m => `<div class="tg-bub-row${m.mine ? ' mine' : ''}"><div class="tg-bub${m.mine ? ' mine' : ''}">${esc(m.body)}<small class="tg-bub-time">${esc(tgTime(m.at))}</small></div></div>`).join('')
+    : '<div class="tg-empty small muted">No messages yet. Say hello.</div>';
+  if (force || near) box.scrollTop = box.scrollHeight;
+}
+async function tgLoadMessages(full) {
+  if (!tgPeer) return;
+  const peer = tgPeer.userId;
+  const r = await tgApi('GET', '?action=messages&with=' + encodeURIComponent(peer) + (!full && tgSince ? '&after=' + tgSince : ''));
+  if (r.status === 401) return tgSignedOut();
+  if (r.status === 403) { flash('You are not connected to this classmate any more.'); return tgBackToList(); }
+  if (!r.ok || !tgPeer || tgPeer.userId !== peer) return;
+  const incoming = r.data.messages || [];
+  if (full) tgMsgs = incoming;
+  else {
+    const seen = new Set(tgMsgs.map(m => m.id));
+    incoming.forEach(m => { if (!seen.has(m.id)) tgMsgs.push(m); });
+  }
+  if (tgMsgs.length > 300) tgMsgs = tgMsgs.slice(-300);
+  tgSince = tgMsgs.length ? tgMsgs[tgMsgs.length - 1].id : 0;
+  if (full || incoming.length) tgPaint(full);
+}
+function tgKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
+}
+async function tgSend(e) {
+  e.preventDefault();
+  if (!tgPeer || tgSending) return;
+  const input = document.getElementById('tgInput');
+  const text = (input.value || '').trim();
+  if (!text) return;
+  const peer = tgPeer.userId;
+  tgSending = true;
+  const btn = document.getElementById('btnTgSend'); if (btn) btn.disabled = true;
+  const r = await tgApi('POST', '', { action: 'send', to: peer, body: text });
+  tgSending = false; if (btn) btn.disabled = false;
+  if (r.status === 401) return tgSignedOut();
+  if (r.status === 403) { flash('You are not connected to this classmate any more.'); return tgBackToList(); }
+  if (r.status === 429) return flash('Give it a few seconds, then send again.');
+  if (!r.ok) return flash('Message not sent. Try again.');
+  input.value = ''; clsGrow(input);
+  if (tgPeer && tgPeer.userId === peer && r.data.message) { tgMsgs.push(r.data.message); tgSince = Math.max(tgSince, r.data.message.id); tgPaint(true); }
+  input.focus();
+}
+
+/* Add user: Gmail, username and reg number. All three must match the account. */
+function openAddUser() {
+  const el = openFullPage('addUser');
+  el.innerHTML = `<div class="test-wrap tg-add">
+    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" onclick="closeFullPage('addUser')">Cancel</button><span class="nb-bar-title">Add user</span></div>
+    <h2 class="nb-h">Send a chat request</h2>
+    <p class="muted small">Enter the classmate's details exactly as they signed up. They get the request and can accept it.</p>
+    <form id="addUserForm" class="tg-add-form" onsubmit="submitAddUser(event)">
+      <label class="small">Gmail address<input id="auEmail" type="email" autocomplete="off" placeholder="name@gmail.com" required /></label>
+      <label class="small">Username<input id="auName" type="text" autocomplete="off" maxlength="60" placeholder="Their full name as signed up" required /></label>
+      <label class="small">Reg number<input id="auReg" type="text" autocomplete="off" maxlength="20" placeholder="025/CYB/001" required /></label>
+      <p id="auMsg" class="small r" role="alert"></p>
+      <button class="btn btn-primary" id="auSend" type="submit">Send request</button>
+    </form>
+  </div>`;
+  goTop();
+  setTimeout(() => { const i = document.getElementById('auEmail'); if (i) i.focus(); }, 150);
+}
+async function submitAddUser(e) {
+  e.preventDefault();
+  const msg = document.getElementById('auMsg');
+  const btn = document.getElementById('auSend');
+  const payload = {
+    action: 'request',
+    email: document.getElementById('auEmail').value.trim(),
+    username: document.getElementById('auName').value.trim(),
+    regNo: document.getElementById('auReg').value.trim(),
+  };
+  btn.disabled = true; msg.textContent = '';
+  const r = await tgApi('POST', '', payload);
+  btn.disabled = false;
+  if (r.status === 401) return tgSignedOut();
+  if (r.ok) {
+    closeFullPage('addUser');
+    flash('Request sent to ' + (r.data.name || 'your classmate') + '. They will see it in their Classroom.');
+    tgRefreshList();
+    return;
+  }
+  const errs = {
+    gmail: 'Use a Gmail address (name@gmail.com).',
+    username: 'Enter the username as it was signed up.',
+    reg: 'Enter the reg number, for example 025/CYB/001.',
+    not_found: 'No account matches those three details. Check the Gmail, username and reg number exactly as they signed up.',
+    self: 'That is your own account.',
+    already: 'You are already chatting with this classmate.',
+    pending: 'A request to this classmate is already waiting.',
+  };
+  msg.textContent = errs[r.data && r.data.error] || 'The request could not be sent. Try again.';
+}
+
+/* ===================== Pages open at the top; full-screen pages ===================== */
+function goTop() {
+  try { window.scrollTo(0, 0); } catch (e) { /* ignore */ }
+  document.querySelectorAll('.test-lock:not([hidden]), .ask-screen:not([hidden]), .modal-sheet, #mainContent').forEach(el => { el.scrollTop = 0; });
+}
+function openFullPage(id) {
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement('div');
+    el.id = id; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  return el;
+}
+function closeFullPage(id) {
+  const el = document.getElementById(id);
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+function clsGrow(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+/* ---------- Notes: course boxes, course page, note page with questions ---------- */
+const noteQa = {};
+function noteQaHtml(id) {
+  return (noteQa[id] || []).map(m => '<div class="ask-msg ' + (m.role === 'user' ? 'user' : 'ai') + '">' + esc(m.text) + '</div>').join('');
+}
+function openCourseNotes(code) {
+  const el = openFullPage('courseNotes');
+  const c = findCourse(code) || { code: code || '', title: code ? code : 'General notes' };
+  const notes = state.notes.filter(n => n.code === code);
+  el.innerHTML = `<div class="test-wrap nb-page">
+    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" onclick="closeFullPage('courseNotes')">Back to notes</button><span class="nb-bar-title">${esc(c.code)}</span></div>
+    <h2 class="nb-h">${esc(c.title)}</h2>
+    <p class="muted small">${notes.length} saved note${notes.length === 1 ? '' : 's'}. Tap a note to read it and ask about it.</p>
+    <div class="nb-list">${notes.map(n => `<button class="nb-row" type="button" data-note-id="${n.id}"><strong>${esc(n.topic)}</strong><small class="muted">${esc(noteTime(n))}</small></button>`).join('') || '<div class="glass muted">No notes in this course yet.</div>'}</div>
+  </div>`;
+  el.onclick = e => {
+    const row = e.target.closest('[data-note-id]');
+    if (row) openNote(Number(row.dataset.noteId));
+  };
+  goTop();
+}
+function openNote(id) {
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return flash('That note is no longer saved.');
+  const el = openFullPage('notePage');
+  el.innerHTML = `<div class="test-wrap nb-page">
+    <div class="nb-bar"><button class="btn btn-ghost btn-sm" type="button" data-back="${esc(n.code)}">Back</button>
+      <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
+    <div class="doc-wrap">${noteHtml(n)}</div>
+    <section class="room-qa nb-qa"><h3 class="room-qa-title">Ask about this note</h3>
+      <div id="noteQaLog" class="room-qa-log">${noteQaHtml(id)}</div>
+      <form class="room-qa-form" onsubmit="noteAsk(event, ${id})"><input id="noteQ" type="text" maxlength="500" placeholder="Ask a question about this note" autocomplete="off" /><button class="btn btn-primary" type="submit" id="noteSend">Ask</button></form></section>
+  </div>`;
+  el.onclick = e => {
+    const back = e.target.closest('[data-back]');
+    if (back) { closeFullPage('notePage'); openCourseNotes(back.dataset.back); }
+  };
+  goTop();
+}
+function deleteNoteFromPage(id) {
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return;
+  const code = n.code;
+  deleteNote(id);
+  delete noteQa[id];
+  if (state.notes.some(x => x.code === code)) { closeFullPage('notePage'); openCourseNotes(code); }
+  else { closeFullPage('notePage'); closeFullPage('courseNotes'); }
+}
+async function noteAsk(e, id) {
+  e.preventDefault();
+  const input = document.getElementById('noteQ');
+  const q = (input.value || '').trim();
+  if (!q) return;
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return;
+  input.value = '';
+  const list = (noteQa[id] = noteQa[id] || []);
+  list.push({ role: 'user', text: q });
+  const btn = document.getElementById('noteSend');
+  if (btn) btn.disabled = true;
+  const paint = typing => {
+    const log = document.getElementById('noteQaLog');
+    if (!log) return;
+    log.innerHTML = noteQaHtml(id) + (typing ? '<div class="ask-msg ai muted">Pulse GPA AI is typing…</div>' : '');
+    log.scrollTop = log.scrollHeight;
+  };
+  paint(true);
+  const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
+  const excerpt = String(n.body || noteToText(n) || '').slice(0, 3500);
+  const prompt = ASK_PERSONA + '\nThe student is reading their saved note "' + (n.topic || '') + '" for ' + c.code + ' ' + c.title + '. Note:\n' + excerpt + '\n\nStudent question: ' + q + '\n\nAnswer clearly and briefly, under 150 words, using the note where it helps.';
+  try { list.push({ role: 'ai', text: await callGemini(prompt, false, null, true) }); }
+  catch (err) { list.push({ role: 'ai', text: aiError(err) }); }
+  logActivity({ type: 'question', code: n.code || '', topic: n.topic || '' });
+  if (btn) btn.disabled = false;
+  paint(false);
+}
+
+/* ---------- Ask AI bubble: draggable, and hidden where it would get in the way ---------- */
+const ASK_POS_KEY = 'pg_ask_pos';
+function clampAskBubble(b, x, y) {
+  const w = b.offsetWidth || 110, h = b.offsetHeight || 44;
+  const nx = Math.min(Math.max(8, x), window.innerWidth - w - 8);
+  const ny = Math.min(Math.max(8, y), window.innerHeight - h - 8);
+  b.style.left = nx + 'px'; b.style.top = ny + 'px';
+  b.style.right = 'auto'; b.style.bottom = 'auto';
+  return { x: nx, y: ny };
+}
+function placeAskBubble() {
+  const b = document.getElementById('askBubble');
+  if (!b) return;
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem(ASK_POS_KEY) || 'null'); } catch (e) { pos = null; }
+  if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') clampAskBubble(b, pos.x, pos.y);
+}
+function setupAskBubble() {
+  const b = document.getElementById('askBubble');
+  if (!b || b.dataset.ready) return;
+  b.dataset.ready = '1';
+  placeAskBubble();
+  let press = null;
+  b.addEventListener('pointerdown', e => {
+    const r = b.getBoundingClientRect();
+    press = { sx: e.clientX, sy: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false, pos: null };
+    try { b.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  });
+  b.addEventListener('pointermove', e => {
+    if (!press) return;
+    if (!press.moved && Math.hypot(e.clientX - press.sx, e.clientY - press.sy) < 6) return;
+    press.moved = true;
+    press.pos = clampAskBubble(b, e.clientX - press.dx, e.clientY - press.dy);
+  });
+  const release = () => {
+    if (!press) return;
+    if (press.moved && press.pos) { try { localStorage.setItem(ASK_POS_KEY, JSON.stringify(press.pos)); } catch (e) { /* ignore */ } }
+    b.dataset.dragged = press.moved ? '1' : '';
+    press = null;
+  };
+  b.addEventListener('pointerup', release);
+  b.addEventListener('pointercancel', release);
+  b.addEventListener('click', () => {
+    if (b.dataset.dragged) { b.dataset.dragged = ''; return; }
+    openAskAI();
+  });
+  window.addEventListener('resize', placeAskBubble);
+}
+function askBubbleAllowed() {
+  const active = document.querySelector('.tab-panel.active');
+  if (active && active.id === 'tab-classroom') return false;
+  if (document.querySelector('.test-lock:not([hidden]), .ask-screen:not([hidden]), .auth-gate')) return false;
+  return ![...document.querySelectorAll('.modal-backdrop')].some(m => getComputedStyle(m).display !== 'none');
+}
+function syncAskBubble() {
+  const b = document.getElementById('askBubble');
+  if (!b) return;
+  const want = askBubbleAllowed();
+  if (b.hidden === want) b.hidden = !want;
+}
+setInterval(syncAskBubble, 300);
+
+/* Pages that open from a tap also start at the top. */
+['openActivity', 'openNotifs', 'openStudyPicker', 'openAskAI'].forEach(name => {
+  const orig = window[name];
+  if (typeof orig !== 'function') return;
+  window[name] = function () { const r = orig.apply(this, arguments); goTop(); return r; };
+});
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupAskBubble); else setupAskBubble();
+document.addEventListener('visibilitychange', () => {
+  const tab = document.getElementById('tab-classroom');
+  if (!document.hidden && tab && tab.classList.contains('active')) { if (tgView === 'chat') tgLoadMessages(false); else tgRefreshList(); }
+});

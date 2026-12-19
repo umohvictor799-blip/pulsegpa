@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>PulseGPA</title>
   <meta name="claude:search" content="PulseGPA is an academic recovery and CGPA simulator for Nigerian university students. Track daily attendance, video lesson progress, theory tests and objective exams across 100 to 500 level courses, and ask the study assistant about the topic you just learned. Dark, mobile-first dashboard with a study timer, notebook and grade coach." />
-  <meta name="theme-color" content="#0a0a0f" />
+  <meta name="theme-color" content="#0b0b0c" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
@@ -92,6 +92,7 @@
           <small><span id="dashNoteCount">0</span> Saved</small>
         </button>
       </div>
+      <button class="btn btn-primary full study-cta" type="button" onclick="openStudyPicker()">Study now</button>
     </section>
 
     <!-- TAB: COURSES -->
@@ -163,27 +164,7 @@
     <!-- TAB: TIMER -->
     <!-- TAB: CLASSROOM -->
     <section id="tab-classroom" class="tab-panel">
-      <div class="cls-wrap">
-        <div class="cls-head glass">
-          <select id="clsCourse" aria-label="Course" onchange="clsCourseChanged()"></select>
-          <select id="clsTopicSelect" aria-label="Topic" onchange="clsTopicChanged()"></select>
-        </div>
-        <div class="cls-notes glass" id="clsNotesBar" hidden>
-          <div>
-            <span class="label">NEXT STEP</span>
-            <strong id="clsNotesTopic"></strong>
-          </div>
-          <button class="btn btn-primary btn-sm" id="btnClsNotes" type="button" onclick="generateTopicNotes()">Generate notes</button>
-        </div>
-        <div class="cls-chat glass">
-          <div id="clsLog" class="cls-log" aria-live="polite"></div>
-          <form class="cls-compose" onsubmit="event.preventDefault(); clsSend();">
-            <textarea id="clsInput" rows="1" placeholder="Message" aria-label="Message" oninput="clsGrow(this)" onkeydown="clsKey(event)"></textarea>
-            <button class="cls-send" id="btnClsSend" type="submit" aria-label="Send"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
-          </form>
-        </div>
-        <div class="cls-foot"><button class="btn btn-ghost btn-sm" type="button" onclick="clsClear()">Clear chat</button></div>
-      </div>
+      <div id="tgRoot" class="tg"></div>
     </section>
 
   </main>
@@ -305,6 +286,12 @@
         </div>
         <input id="restoreFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreEncryptedBackup()" />
         <small class="muted" id="storageStatus"></small>
+        <div class="about-card glass">
+          <span class="label">ABOUT PULSE GPA</span>
+          <p class="small"><strong>Created by Victor Sunday Umoh.</strong></p>
+          <p class="small">Created in December 2026.</p>
+          <p class="muted small">Built so students can plan the 14-week semester, learn each lecture with a study assistant, keep notes in one place, study with classmates, and watch their CGPA as the semester goes on.</p>
+        </div>
         <button id="signOutBtn" class="btn btn-ghost full" style="margin-top:10px;display:none;" onclick="accountSignOut()">Sign out</button>
         <button class="btn btn-danger full" style="margin-top:10px;" onclick="resetAllData()">Reset All Data</button>
       </div>
@@ -336,7 +323,7 @@
 
   <script src="app.js"></script>
   <!-- Floating Ask AI bubble and Pulse GPA AI lecturer screen -->
-  <button id="askBubble" class="ask-bubble" type="button" onclick="openAskAI()">Ask AI</button>
+  <button id="askBubble" class="ask-bubble" type="button">Ask AI</button>
   <section id="askAI" class="ask-screen" hidden aria-label="Pulse GPA AI">
     <header class="ask-head">
       <div>
