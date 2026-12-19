@@ -256,6 +256,7 @@ async function initCloudSync() {
 }
 
 const ACCOUNT_ERRORS = {
+  closed: 'This PulseGPA is private to its owner. New accounts cannot be created.',
   credentials: 'That registration number or password is not right.',
   network: 'No connection to the server. Check your internet and try again.',
   timeout: 'The server is taking too long. Tap the button to try again.',
@@ -309,7 +310,7 @@ function gateRender() {
   if (first && gate.step !== 'level') first.focus();
 }
 function gateField(id, label, type, ac, ph, keep) {
-  const val = keep ? esc(gate.fields[id] || '') : '';
+  const val = keep ? esc(gate.fields[id] || (id === 'gName' ? 'Victor Sunday Umoh' : '')) : '';
   return `<label class="field-label" for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${ac}" placeholder="${esc(ph || '')}" value="${val}" oninput="gateKeep(this)" />`;
 }
 function gateKeep(el) { if (el.type !== 'password') gate.fields[el.id] = el.value; }
