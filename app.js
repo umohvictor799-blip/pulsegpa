@@ -2829,21 +2829,18 @@ function clsCoursesHtml() {
     const prog = getCourseProg(c.code);
     const plan = weekPlan(c.code);
     const lectures = plan.filter(p => p.kind === 'lecture');
-    const savedNotes = (state.notes || []).filter(n => n.code === c.code).length;
     const topicRows = plan.map(p => {
       if (p.kind !== 'lecture') {
         const label = p.kind === 'test' ? 'Test' : p.kind === 'exam' ? 'Exam' : 'Revision';
         return '<div class="cls-topic cls-topic-special"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b><small class="muted">' + label + '</small></div></div>';
       }
-      const saved = (state.notes || []).some(n => n.code === c.code && n.topic === p.title);
-      return '<div class="cls-topic"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b><small class="muted">' + (saved ? 'Notes ready' : 'Notes not written yet') + '</small></div>' +
+      return '<div class="cls-topic"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b></div>' +
         '<button class="btn btn-primary btn-sm" type="button" onclick="clsRead(\'' + esc(c.code) + '\',' + p.week + ')">Read notes</button></div>';
     }).join('');
     return '<details class="cls-course-card glass">' +
       '<summary><span class="cls-course-code">' + esc(c.code) + '</span><span class="cls-course-title">' + esc(c.title) + '</span>' +
-      '<small class="muted">' + c.units + ' units · level ' + esc(String(c.level || '')) + ' · ' + (prog.minutes || 0) + ' min studied · ' + savedNotes + ' note' + (savedNotes === 1 ? '' : 's') + '</small></summary>' +
+      '<small class="muted">' + lectures.length + ' topics</small></summary>' +
       '<div class="cls-course-body">' +
-        '<p class="muted small">Grading: attendance 20 · tests 30 · final exam 50 · pass mark 40</p>' +
         '<p class="small"><strong>' + lectures.length + ' lecture topics</strong> · ' + (prog.lectureNo || 0) + ' classes done</p>' +
         '<div class="cls-topics">' + topicRows + '</div>' +
         '<div class="cls-add"><input id="clsNew_' + esc(c.code) + '" class="input" type="text" placeholder="Add a topic, e.g. Network protocols" maxlength="120">' +
@@ -2903,8 +2900,8 @@ function renderClassroom() {
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
     ${liveCard}${finishedCard}
     ${hero}
-    <section class="cls-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>
-    <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>`;
+    <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
+    <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
 }
 setInterval(() => { const tab = document.getElementById('tab-classroom'); if (tab && tab.classList.contains('active')) renderClassroom(); }, 30000);
 
