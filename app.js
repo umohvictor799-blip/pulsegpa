@@ -1688,7 +1688,7 @@ function gateSchedSave() {
   saveState(); flushDb(); closeGate(); refreshAll();
   flash(built.unplaced ? built.unplaced + ' course(s) did not fit. Add a day or a lecture slot.' : 'Your timetable is ready.');
   if (pushSupported() && !savedPushSub()) {
-    askConfirm('Turn on phone notifications? PulseGPA will tell you when your notes, Classroom replies and marked tests are ready, even when you are in another app.')
+    askConfirm('Turn on phone notifications?')
       .then(ok => { if (ok) enableNotifications(); });
   }
 }
@@ -1976,10 +1976,14 @@ function savedPushSub() {
   try { return JSON.parse(localStorage.getItem('pulsegpa_push') || 'null'); } catch { return null; }
 }
 function renderNotifStatus() {
-  const el = document.getElementById('notifStatus');
-  if (!el) return;
-  if (!pushSupported()) el.textContent = 'Not available here. Open PulseGPA from its web address, or add it to your home screen on iPhone.';
-  else el.textContent = savedPushSub() ? 'On for this device.' : 'Off for this device.';
+  const sw = document.getElementById('setPhoneNotify');
+  if (!sw) return;
+  sw.checked = pushSupported() && !!savedPushSub();
+  sw.disabled = !pushSupported();
+}
+function togglePhoneNotify(sw) {
+  const turnOn = sw.checked;
+  (turnOn ? enableNotifications() : disableNotifications()).finally(renderNotifStatus);
 }
 async function enableNotifications() {
   if (!pushSupported()) return flash('Open PulseGPA from its web address to turn on notifications.');
