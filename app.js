@@ -353,6 +353,19 @@ async function gateSubmit() {
   await showRegPopup('Signed in', res.data.user.name || 'Welcome', res.data.user.regNo || '');
   await startCloud(res.data.user);
 }
+/* A confident pop-up with one button. Resolves when the button is pressed. */
+function showPopup(title, bodyHtml, okLabel) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop reg-pop-backdrop';
+    wrap.style.cssText = 'display:flex;z-index:990;';
+    wrap.innerHTML = `<div class="modal-sheet small-sheet reg-pop" role="dialog" aria-modal="true">
+      <h3>${esc(title)}</h3><div class="pop-body">${bodyHtml}</div>
+      <button class="btn btn-primary full" type="button" id="popOk">${esc(okLabel || 'OK')}</button></div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('#popOk').onclick = () => { wrap.remove(); resolve(); };
+  });
+}
 const COPY_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 /* Pop-up after sign-up or sign-in: the registration number, with a copy icon. Resolves when continued. */
 function showRegPopup(title, name, regNo) {
@@ -1417,9 +1430,15 @@ function stopAndLogTimer() {
   }
   state.timer = { running: false, startTime: null, elapsedBefore: 0, code: '', topic: '' };
   saveState(); updateTimerUI(); updateDashboard(); renderCourses();
+  const course = findCourse(code) || {};
+  const title = course.title || code || 'Study session';
+  state.finished = [{ code: code || '', title, topic: topic || '', mins, endedAt: Date.now() }].concat(state.finished || []).slice(0, 30);
+  saveState();
   closeLecture();
-  flash(`Class ended. ${mins} min logged${code ? ' to ' + code : ''}.`);
-  if (!selfStudy && code && findCourse(code)) startSessionTest(code);
+  showPopup('Class ended', `<p><strong>${esc(code || 'Study session')}${code ? ' — ' + esc(title) : ''}</strong></p>` +
+    `<p class="muted small">${esc(topic || '')}</p>` +
+    `<p>${mins} min logged${code ? ' to ' + esc(code) : ''}. It stays in your Classroom and Notebook, so you can come back to it at any time.</p>`, 'Go to Classroom')
+    .then(() => { switchTab('classroom'); if (!selfStudy && code && findCourse(code)) startSessionTest(code); });
 }
 /* Starting a class: check in, start the timer, and the AI lecturer teaches the next topic in the week plan. */
 async function startClass(code, topic, mode) {
@@ -2767,6 +2786,8 @@ function clsItem(s, live) {
   clsItems.push({ id: s.id, code: s.code, topic: s.topic || nextLectureTopic(s.code) || '', live: !!live });
   return clsItems.length - 1;
 }
+let clsDoneList = [];
+function clsOpenFinished(i) { const f = clsDoneList[i]; if (f && f.code) openTopicNote(f.code, f.topic); }
 function clsEnter(i) { const it = clsItems[i]; if (it) startSlot(it.id); }
 function clsPrepare(i) {
   const it = clsItems[i];
@@ -2782,6 +2803,12 @@ function renderClassroom() {
   const todays = slots.filter(s => s.day === now.day && s.end > now.hhmm);
   const next = live || todays[0] || null;
   clsItems = [];
+  const running = !!(state.timer && state.timer.running);
+  const liveTitle = running ? ((findCourse(state.timer.code) || {}).title || state.timer.code || 'Study session') : '';
+  const liveCard = running ? `<div class="cls-hero glass cls-live"><span class="cls-kicker">Class in progress</span><h3>${esc(state.timer.code || 'Study session')}${liveTitle && state.timer.code ? ' — ' + esc(liveTitle) : ''}</h3><p class="small"><strong>Today:</strong> ${esc(state.timer.topic || '')}</p><div class="cls-actions"><button class="btn btn-primary" type="button" onclick="goBackToClass()">Back to class</button><button class="btn btn-danger" type="button" onclick="endLecture()">End class</button></div></div>` : '';
+  const today = new Date().toDateString();
+  clsDoneList = (state.finished || []).filter(f => new Date(f.endedAt).toDateString() === today);
+  const finishedCard = clsDoneList.length ? `<section class="cls-list"><div class="cls-list-title">Finished today</div>${clsDoneList.map((f, i) => `<div class="cls-row"><div class="cls-time"><strong>${new Date(f.endedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</strong><small>${f.mins} min</small></div><div class="cls-main"><div class="cls-course">${esc(f.code || 'Study session')}${f.code ? ' — ' + esc(f.title) : ''}</div><div class="muted small">${esc(f.topic || '')}</div><span class="badge">Finished</span></div><div class="cls-act">${f.code ? `<button class="btn btn-ghost btn-sm" type="button" onclick="clsOpenFinished(${i})">Notes</button>` : ''}</div></div>`).join('')}</section>` : '';
   let hero;
   if (!next) {
     hero = '<div class="cls-hero glass"><span class="cls-kicker">Nothing today</span><h3>No class available at the moment</h3><p class="muted small">Your timetable shows here when a class is coming up.</p></div>';
@@ -2816,6 +2843,7 @@ function renderClassroom() {
     }).join('')}</div>`;
   }).join('');
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
+    ${liveCard}${finishedCard}
     ${hero}
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>`;
 }

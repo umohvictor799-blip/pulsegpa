@@ -815,3 +815,7 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .reg-pop-backdrop { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(0,0,0,.7); }
 .reg-pop { width: 100%; max-width: 360px; margin: 0; padding: 20px; border-radius: 18px; background: #16161d; border: 1px solid var(--border); box-shadow: 0 20px 50px rgba(0,0,0,.6); box-sizing: border-box; }
 .reg-pop { height: auto !important; min-height: 0 !important; flex: none !important; align-self: center; }
+
+.cls-live { border-color: rgba(215,38,61,.6); background: rgba(215,38,61,.1); }
+.pop-body { font-size: 14px; line-height: 1.5; }
+.pop-body p { margin: 0 0 8px; }
