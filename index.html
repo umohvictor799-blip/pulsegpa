@@ -256,15 +256,7 @@
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
       <div class="modal-body">
-        <label class="field-label">Account</label>
-        <div id="accountBox" class="account-box"></div>
-
-        <label class="field-label" style="margin-top:16px;">Your name</label>
-        <input id="setName" type="text" maxlength="60" placeholder="e.g., Victor Umoh" autocomplete="name" />
-        <label class="field-label" style="margin-top:12px;">Matric number</label>
-        <input id="setMatric" type="text" maxlength="30" placeholder="e.g., FUTIA/CYB/22/001" />
-
-        <label class="field-label" style="margin-top:12px;">Email (for GPA Coach letters)</label>
+        <label class="field-label">Email (for GPA Coach letters)</label>
         <input id="setEmail" type="email" placeholder="you@example.com" />
 
         <label class="field-label" style="margin-top:16px;">Classroom answers</label>
@@ -293,9 +285,16 @@
         </div>
         <small class="muted">Get an alert when a note is ready, a theory test is marked or a Classroom reply arrives while you are in another app.</small>
 
+        <label class="field-label" style="margin-top:16px;">Lecture voice speed <span id="setVoiceRateLabel" class="muted small"></span></label>
+        <input id="setVoiceRate" type="range" min="0.7" max="1.3" step="0.05" oninput="document.getElementById('setVoiceRateLabel').textContent = Number(this.value).toFixed(2) + 'x'" />
+        <label class="field-label" style="margin-top:12px;">Text size</label>
+        <select id="setTextSize">
+          <option value="normal">Normal</option>
+          <option value="large">Large</option>
+        </select>
+
         <div class="btn-row" style="margin-top:16px;">
           <button class="btn btn-primary" style="flex:1;" onclick="saveSettings()">Save</button>
-          <button class="btn btn-ghost" onclick="exportBackup()">Export JSON</button>
         </div>
         <label class="field-label" style="margin-top:16px;">Encrypted backup</label>
         <small class="muted">Your data is stored only on this device. Make an encrypted backup and keep it somewhere safe. Without the passphrase it cannot be opened.</small>
@@ -306,6 +305,7 @@
         </div>
         <input id="restoreFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreEncryptedBackup()" />
         <small class="muted" id="storageStatus"></small>
+        <button id="signOutBtn" class="btn btn-ghost full" style="margin-top:10px;display:none;" onclick="accountSignOut()">Sign out</button>
         <button class="btn btn-danger full" style="margin-top:10px;" onclick="resetAllData()">Reset All Data</button>
       </div>
     </div>

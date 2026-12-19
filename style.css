@@ -565,3 +565,10 @@ a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label {
 .modal-sheet, .small-sheet { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; margin: 0; display: flex; flex-direction: column; }
 .modal-sheet .modal-body { flex: 1; overflow-y: auto; }
 .auth-card { max-width: 560px; min-height: 100%; border-radius: 0; border: 0; box-shadow: none; background: transparent; }
+
+/* Settings is always full screen */
+#settingsModal.modal-backdrop { inset: 0; padding: 0; }
+#settingsModal .modal-sheet { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; margin: 0; }
+
+/* Text size preference */
+html.large-text body { font-size: 1.12em; }

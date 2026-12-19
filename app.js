@@ -1461,7 +1461,7 @@ function speakNextChunk() {
   const u = new SpeechSynthesisUtterance(lecChunks.shift());
   const v = pickVoice();
   if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
-  u.rate = 0.92; u.pitch = 1.02;
+  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02;
   u.onend = speakNextChunk;
   u.onerror = () => setSpeakLabel(false);
   speechSynthesis.speak(u);
@@ -1590,46 +1590,47 @@ function copyCoachLetter() {
 
 /* ---------- settings, backup, reset ---------- */
 function prefsNow() {
-  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard' }, state.prefs || {});
+  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard', voiceRate: 0.92, textSize: 'normal' }, state.prefs || {});
+}
+function applyPrefs() {
+  const P = prefsNow();
+  document.documentElement.classList.toggle('large-text', P.textSize === 'large');
 }
 function openSettings() {
   const P = prefsNow();
-  document.getElementById('setName').value = (state.profile && state.profile.name) || '';
-  document.getElementById('setMatric').value = (state.profile && state.profile.matric) || '';
   document.getElementById('setEmail').value = state.email || '';
   document.getElementById('setAnswerLength').value = P.answerLength;
   document.getElementById('setNoteDetail').value = P.noteDetail;
   document.getElementById('setNotifyNotes').checked = P.notifyNotes;
   document.getElementById('setNotifyMarks').checked = P.notifyMarks;
   document.getElementById('setNotifyClass').checked = P.notifyClass;
+  document.getElementById('setVoiceRate').value = P.voiceRate;
+  document.getElementById('setVoiceRateLabel').textContent = Number(P.voiceRate).toFixed(2) + 'x';
+  document.getElementById('setTextSize').value = P.textSize;
   renderNotifStatus();
   const syncNote = cloudUser
     ? 'Cloud saving is on for ' + cloudUser.email + '.'
     : 'Cloud saving is off: your data stays on this device. Save an encrypted backup regularly.';
-  renderAccount();
+  document.getElementById('signOutBtn').style.display = cloudUser ? '' : 'none';
   document.getElementById('storageStatus').textContent = syncNote + ' ' + (storageProtected
     ? 'Browser storage is protected from automatic clearing.'
     : 'Browser may clear this data when space is low.');
   document.getElementById('settingsModal').style.display = 'flex';
 }
 function saveSettings() {
-  state.profile = { name: document.getElementById('setName').value.trim().slice(0, 60), matric: document.getElementById('setMatric').value.trim().slice(0, 30) };
   state.email = document.getElementById('setEmail').value.trim();
   state.prefs = {
     answerLength: document.getElementById('setAnswerLength').value,
     noteDetail: document.getElementById('setNoteDetail').value,
     notifyNotes: document.getElementById('setNotifyNotes').checked,
     notifyMarks: document.getElementById('setNotifyMarks').checked,
-    notifyClass: document.getElementById('setNotifyClass').checked
+    notifyClass: document.getElementById('setNotifyClass').checked,
+    voiceRate: Number(document.getElementById('setVoiceRate').value) || 0.92,
+    textSize: document.getElementById('setTextSize').value === 'large' ? 'large' : 'normal'
   };
+  applyPrefs();
   saveState(); closeModal('settingsModal');
   flash('Settings saved!');
-}
-function exportBackup() {
-  const copy = Object.assign({}, state);
-  delete copy.apiKey; // never write the API key into a backup file
-  downloadText('pulsegpa-backup.json', JSON.stringify(copy, null, 2));
-  state.lastBackup = Date.now(); saveState();
 }
 async function resetAllData() {
   if (!(await askConfirm('Erase all PulseGPA progress, notes and settings? This also removes the cloud copy.'))) return;
@@ -1648,6 +1649,7 @@ function closeModal(id) {
 
 /* ---------- selects & boot ---------- */
 function populateSelects() {
+  applyPrefs();
   const opts = myCourses().map(c => `<option value="${c.code}">${c.code} — ${esc(c.title)}</option>`).join('');
   document.getElementById('aiCourseSelect').innerHTML = opts;
   document.getElementById('slotCourse').innerHTML = opts;
