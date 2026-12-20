@@ -88,22 +88,39 @@ async function callCerebras(prompt, maxTokens, timeoutMs) {
   return text;
 }
 
-async function getText(prompt, json, fast) {
+// The platform stops this function at 60 seconds, and a stopped function returns no answer at all.
+// So every attempt is capped by what is left of one budget, and a slow provider hands over to the next.
+const BUDGET_MS = 52000;
+const MIN_ATTEMPT_MS = 4000;
+async function getText(prompt, json, fast, budgetMs = BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
   const maxTokens = (fast && !json) ? 4096 : 8000;
   let lastError = null;
+  const attempt = async (name, run, capMs) => {
+    const ms = Math.min(capMs, deadline - Date.now() - 2000);
+    if (ms < MIN_ATTEMPT_MS) return null;
+    try { return await run(ms); }
+    catch (e) { lastError = e; console.log(name + ' attempt failed:', e && e.message); return null; }
+  };
   if (process.env.CEREBRAS_API_KEY) {
-    try { return await callCerebras(full, maxTokens, 30000); }
-    catch (e) { lastError = e; console.log('cerebras attempt failed:', e && e.message); }
+    const t = await attempt('cerebras', ms => callCerebras(full, maxTokens, ms), 20000);
+    if (t) return t;
   }
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw lastError || new Error('No AI key is set on the server');
   const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
   for (const m of list) {
-    try { return await callModel(m.name, full, key, m.timeoutMs, maxTokens); }
-    catch (e) { lastError = e; console.log('ai attempt failed:', e && e.message); }
+    const t = await attempt(m.name, ms => callModel(m.name, full, key, ms, maxTokens), m.timeoutMs);
+    if (t) return t;
   }
-  throw lastError;
+  throw lastError || new Error('out of time');
+}
+function failureInfo(e) {
+  const msg = String((e && e.message) || '');
+  if (/abort|timeout|timed out|out of time/i.test(msg) || (e && (e.name === 'TimeoutError' || e.name === 'AbortError'))) return { status: 504, code: 'timeout', msg };
+  if (/\b429\b|\b503\b|rate|quota|overload|busy/i.test(msg)) return { status: 429, code: 'rate_limited', msg };
+  return { status: 502, code: 'upstream', msg };
 }
 
 function parseJsonReply(text) {
@@ -144,7 +161,8 @@ module.exports = async (req, res) => {
     await notifyDevice(notify);
     return res.status(200).json(out);
   } catch (e) {
-    console.log('api/ai failed:', e && e.message);
-    return res.status(502).json({ error: 'upstream', detail: String(e && e.message || '').slice(0, 200) });
+    const info = failureInfo(e);
+    console.log('api/ai failed:', info.code, info.msg);
+    return res.status(info.status).json({ error: info.code, detail: info.msg.slice(0, 200) });
   }
 };

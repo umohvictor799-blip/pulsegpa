@@ -805,18 +805,36 @@ async function callGemini(prompt, asJson, notify, fast) {
   }
   return serverAi(prompt, asJson, notify, fast);
 }
+/* Asks the server for an answer. A timeout, a network drop or a bad-format reply gets one more try
+   after a short pause. A busy-service reply is not retried at once, so the user is not kept waiting. */
 async function serverAi(prompt, asJson, notify, fast) {
   if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
-  let res;
-  try {
-    res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, json: !!asJson, notify: notify || null, fast: !!fast }) });
-  } catch (e) { throw new Error('nokey'); }
-  if (res.status === 503 || res.status === 404) throw new Error('nokey');
-  if (!res.ok) throw new Error('http ' + res.status);
-  const data = await res.json();
-  if (asJson) return data.json;
-  if (!data.text) throw new Error('empty');
-  return data.text;
+  const body = JSON.stringify({ prompt, json: !!asJson, notify: notify || null, fast: !!fast });
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    let res;
+    try {
+      res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    } catch (e) {
+      lastErr = Object.assign(new Error('network'), { code: 'network' });
+      await new Promise(r => setTimeout(r, 1500));
+      continue;
+    }
+    if (res.status === 503 || res.status === 404) throw new Error('nokey');
+    if (res.ok) {
+      const data = await res.json();
+      if (asJson) return data.json;
+      if (!data.text) throw new Error('empty');
+      return data.text;
+    }
+    let serverCode = '';
+    try { serverCode = (await res.json()).error || ''; } catch (e) { /* no body */ }
+    const code = res.status === 429 ? 'rate_limited' : res.status === 504 || serverCode === 'timeout' ? 'timeout' : serverCode === 'invalid_json' ? 'invalid_json' : 'upstream';
+    lastErr = Object.assign(new Error('http ' + res.status), { code });
+    if (code === 'rate_limited') break;
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  throw lastErr || new Error('nokey');
 }
 function aiError(e) {
   const code = e && e.code;
@@ -826,6 +844,9 @@ function aiError(e) {
   if (code === 'rate_limited') return 'Too many requests right now. Wait a moment and try again.';
   if (code === 'sampling_disabled') return 'The assistant is not available for your account here.';
   if (code === 'invalid_json') return 'The reply was not in the expected format. Try again.';
+  if (code === 'timeout') return 'The assistant took too long to answer. Tap again; a second try usually works.';
+  if (code === 'network') return 'Could not reach the assistant. Check your mobile data or Wi-Fi, then tap again.';
+  if (code === 'upstream') return 'The assistant service had a problem. Tap again in a moment.';
   return 'Something went wrong. Try again in a moment.';
 }
 
