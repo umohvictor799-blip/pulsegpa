@@ -207,7 +207,8 @@ async function apiCall(action, method, payload) {
   };
   let res = await attempt();
   // Reads are safe to repeat; a sign-up is not, so it is only retried for reads.
-  if (res.status === 0 && (opts.method === 'GET')) res = await attempt();
+  if (res.status === 0 && (opts.method === 'GET' || action === 'login')) { await new Promise(r => setTimeout(r, 1500)); res = await attempt(); }
+  if (res.status === 0 && (opts.method === 'GET' || action === 'login')) { await new Promise(r => setTimeout(r, 3000)); res = await attempt(); }
   return res;
 }
 /* The account last signed in on this phone, so a reload still shows it. */
@@ -254,13 +255,13 @@ async function initCloudSync() {
   dbLive = false;
   renderAccount();
   // A brand-new device with no account: show registration first (not sign-in).
-  if (!cloudUser && !(state.reg && state.reg.done)) openGate('up');
+  if (!cloudUser && !(state.reg && state.reg.done)) openGate('signin');
 }
 
 const ACCOUNT_ERRORS = {
   closed: 'This PulseGPA is private to its owner. New accounts cannot be created.',
   credentials: 'That registration number or password is not right.',
-  network: 'No connection to the server. Check your internet and try again.',
+  network: 'Could not reach PulseGPA. Check your mobile data or Wi-Fi, then tap again.',
   timeout: 'The server is taking too long. Tap the button to try again.',
   server: 'The server had a problem. Try again in a moment.',
   exists: 'An account with this Gmail address already exists. Sign in instead.',
@@ -319,19 +320,16 @@ function gateField(id, label, type, ac, ph, keep) {
 function gateKeep(el) { if (el.type !== 'password') gate.fields[el.id] = el.value; }
 function gateMsg(text) { const m = document.getElementById('gMsg'); if (m) m.textContent = text; }
 function gateSigninHtml() {
-  const up = gate.mode === 'up';
+  const acc = cloudUser || loadAccount() || {};
+  const reg = gate.fields.gReg || acc.regNo || '';
   return `<p class="gate-brand">Pulse<span>GPA</span></p>
-    <h2 id="gateTitle">${up ? 'Register' : 'Sign in'}</h2>
-    <p class="muted small">${up ? 'Use your name and Gmail address. Your school registration number is given to you when the account is created.' : 'Sign in with the registration number given to you by PulseGPA.'}</p>
-    <div class="seg" role="tablist">
-      <button type="button" class="${up ? '' : 'on'}" onclick="gateMode('in')">Sign in</button>
-      <button type="button" class="${up ? 'on' : ''}" onclick="gateMode('up')">Create account</button>
-    </div>
-    ${up
-      ? gateField('gName', 'Full name', 'text', 'name', 'e.g., Victor Sunday Umoh', true) + gateField('gEmail', 'Gmail address', 'email', 'email', 'you@gmail.com', true)
-      : gateField('gReg', 'Registration number', 'text', 'username', 'e.g., 025/CYB/001', true)}
-    ${gateField('gPass', up ? 'Password (8+ characters)' : 'Password', 'password', up ? 'new-password' : 'current-password', '', false)}
-    <button class="btn btn-primary full" type="button" onclick="gateSubmit()">${up ? 'Create account' : 'Sign in'}</button>
+    <h2 id="gateTitle">Sign in</h2>
+    <p class="muted small">Enter your registration number and password.</p>
+    <label class="field-label" for="gReg">Registration number</label>
+    <input id="gReg" type="text" autocomplete="username" placeholder="025/CYB/001" value="${esc(reg)}" oninput="gateKeep(this)" />
+    <label class="field-label" for="gPass">Password</label>
+    <input id="gPass" type="password" autocomplete="current-password" value="" oninput="gateKeep(this)" />
+    <button class="btn btn-primary full" type="button" onclick="gateSubmit()">Sign in</button>
     <small class="muted" id="gMsg" role="status"></small>
     <div id="gsiButton" class="gsi-slot"></div>`;
 }
@@ -518,6 +516,30 @@ async function loadGoogleSignIn() {
   s.async = true; s.onload = render;
   document.head.appendChild(s);
 }
+/* Change the password of the signed-in account. */
+function openChangePassword() {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop reg-pop-backdrop';
+  wrap.style.cssText = 'display:flex;z-index:990;';
+  wrap.innerHTML = `<div class="modal-sheet small-sheet reg-pop" role="dialog" aria-modal="true"><h3>Change password</h3>
+    <label class="field-label" for="cpCur">Current password</label><input id="cpCur" type="password" autocomplete="current-password" />
+    <label class="field-label" for="cpNew">New password (8+ characters)</label><input id="cpNew" type="password" autocomplete="new-password" />
+    <label class="field-label" for="cpNew2">Type the new password again</label><input id="cpNew2" type="password" autocomplete="new-password" />
+    <small class="muted" id="cpMsg" role="status"></small>
+    <div class="pop-actions"><button class="btn btn-ghost" type="button" id="cpCancel">Cancel</button><button class="btn btn-primary" type="button" id="cpSave">Save</button></div></div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('#cpCancel').onclick = () => wrap.remove();
+  wrap.querySelector('#cpSave').onclick = async () => {
+    const cur = wrap.querySelector('#cpCur').value, n1 = wrap.querySelector('#cpNew').value, n2 = wrap.querySelector('#cpNew2').value;
+    const msg = wrap.querySelector('#cpMsg');
+    if (n1.length < 8) { msg.textContent = 'The new password needs 8 or more characters.'; return; }
+    if (n1 !== n2) { msg.textContent = 'The two new passwords do not match.'; return; }
+    msg.textContent = 'Saving…';
+    const r = await apiCall('password', 'POST', { current: cur, next: n1 });
+    if (r.ok) { wrap.remove(); flash('Password changed'); return; }
+    msg.textContent = r.data.error === 'credentials' ? 'Your current password is not right.' : (ACCOUNT_ERRORS[r.data.error] || 'Could not change the password. Try again.');
+  };
+}
 function renderAccount() {
   const box = document.getElementById('accountBox');
   if (!box) return;
@@ -539,6 +561,7 @@ function renderAccount() {
   line(cloudUser.email);
   line('Your courses and notes are saved to your account.');
   btn('Change level and courses', () => { closeModal('settingsModal'); openGate('level'); });
+  if (cloudUser) btn('Change password', () => { closeModal('settingsModal'); openChangePassword(); });
   btn('Sign out', accountSignOut);
 }
 

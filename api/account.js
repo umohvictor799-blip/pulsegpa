@@ -137,6 +137,17 @@ module.exports = async (req, res) => {
       return res.status(200).json({ user: publicUser(await ensureRegNo(u)) });
     }
 
+    if (action === 'password' && req.method === 'POST') {
+      const u = await currentUser(req);
+      if (!u) return res.status(401).json({ error: 'signed_out' });
+      const cur = await dbq('SELECT pass_hash FROM users WHERE id = $1', [u.id]);
+      if (!checkPassword(String(body.current || ''), cur.rows[0] && cur.rows[0].pass_hash)) return res.status(401).json({ error: 'credentials' });
+      const next = String(body.next || '');
+      if (next.length < 8 || next.length > 200) return res.status(400).json({ error: 'password' });
+      await dbq('UPDATE users SET pass_hash = $1 WHERE id = $2', [hashPassword(next), u.id]);
+      return res.status(200).json({ ok: true });
+    }
+
     if (action === 'register' && req.method === 'POST') {
       const name = cleanName(body.name);
       const email = String(body.email || '').trim().toLowerCase();
