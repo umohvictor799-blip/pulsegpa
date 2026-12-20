@@ -297,7 +297,6 @@ function refreshAll() {
 }
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
-  if (step === 'up') { gate.mode = 'up'; step = 'signin'; }
   gate.step = step;
   if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; gate.sem = (state.reg && state.reg.semester) || ''; }
   let el = document.getElementById('authGate');
@@ -333,20 +332,8 @@ function gateSigninHtml() {
     <small class="muted" id="gMsg" role="status"></small>
     <div id="gsiButton" class="gsi-slot"></div>`;
 }
-function gateMode(m) { gate.mode = m; gateRender(); }
 async function gateSubmit() {
-  const up = gate.mode === 'up';
   const password = gateValue('gPass');
-  if (up) {
-    const name = gateValue('gName').trim();
-    const email = gateValue('gEmail').trim().toLowerCase();
-    if (!name || !email || !password) return gateMsg('Enter your name, Gmail address and password.');
-    gateMsg('Creating your account…');
-    const res = await apiCall('register', 'POST', { name, email, password });
-    if (!res.ok) return gateMsg(ACCOUNT_ERRORS[res.data.error] || 'Could not reach the server. Check your connection and try again.');
-    await showRegPopup('Account created successfully', res.data.user.name || 'Welcome', res.data.user.regNo || '');
-    return startCloud(res.data.user);
-  }
   const regNo = gateValue('gReg').trim();
   if (!regNo || !password) return gateMsg('Enter your registration number and password.');
   gateMsg('Signing in…');

@@ -148,27 +148,6 @@ module.exports = async (req, res) => {
       return res.status(200).json({ ok: true });
     }
 
-    if (action === 'register' && req.method === 'POST') {
-      const name = cleanName(body.name);
-      const email = String(body.email || '').trim().toLowerCase();
-      const password = String(body.password || '');
-      if (name.length < 2) return res.status(400).json({ error: 'name' });
-      if (!validGmail(email)) return res.status(400).json({ error: 'gmail' });
-      if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'password' });
-      // Private app: only the first account (the owner) can be created. Everyone else is turned away.
-      const count = await dbq('SELECT COUNT(*)::int AS n FROM users');
-      if (count.rows[0].n > 0) return res.status(403).json({ error: 'closed' });
-      const exists = await dbq('SELECT id FROM users WHERE email = $1', [email]);
-      if (exists.rows.length) return res.status(409).json({ error: 'exists' });
-      const r = await dbq(
-        'INSERT INTO users (email, pass_hash, name) VALUES ($1, $2, $3) RETURNING id, email, name, reg_no',
-        [email, hashPassword(password), name]
-      );
-      const row = await ensureRegNo(r.rows[0]);
-      await startSession(res, row.id);
-      return res.status(201).json({ user: publicUser(row) });
-    }
-
     if (action === 'login' && req.method === 'POST') {
       const regNo = canonicalReg(body.regNo);
       const password = String(body.password || '');
