@@ -1192,19 +1192,52 @@ function courseTopicsText(code) {
   return (state.topics[code] || []).join(', ') || c.title;
 }
 
-async function startSessionTest(code) {
+
+/* Session test: five A/B/C/D questions from the lecture notes, marked the moment the student submits. */
+function sessionNoteFor(code, topic) {
+  const notes = state.notes.filter(n => n.code === code && Array.isArray(n.sections) && n.sections.length);
+  return notes.find(n => n.topic === topic) || notes[notes.length - 1] || null;
+}
+function noteFactsText(n) {
+  return n.sections.map(s => s.heading + ': ' + s.explanation + (s.subtopics || []).map(t => ' ' + t.heading + ': ' + t.explanation).join('')).join('\n').slice(0, 6000);
+}
+function shuffleArr(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = a[i]; a[i] = a[j]; a[j] = tmp; }
+  return a;
+}
+/* Built from the notes themselves, so a session test is always available even when the AI is not. */
+function localSessionItems(n) {
+  const pool = (n.keyTerms || []).filter(k => k && k.term && k.meaning).map(k => ({ head: k.term, text: String(k.meaning) }))
+    .concat((n.sections || []).flatMap(s => (s.subtopics || []).filter(t => t.heading && t.explanation).map(t => ({ head: t.heading, text: String(t.explanation) }))))
+    .concat((n.sections || []).filter(s => s.heading && s.explanation).map(s => ({ head: s.heading, text: String(s.explanation) })));
+  const fillers = ['It is not covered in today\'s lecture', 'It is covered in a later lecture', 'It is not related to this course'];
+  return pool.slice(0, 5).map((p, i) => {
+    const others = shuffleArr(pool.filter((_, j) => j !== i).map(o => o.text).filter(t => t !== p.text));
+    const wrong = others.slice(0, 3).concat(fillers).slice(0, 3);
+    const opts = shuffleArr([p.text].concat(wrong).slice(0, 4));
+    return { q: 'Which statement best describes "' + p.head + '"?', options: opts, ans: 'ABCD'[opts.indexOf(p.text)] };
+  });
+}
+async function startSessionTest(code, topic) {
   const c = findCourse(code), q = quizState(code);
   q.sessionDue = true; saveState();
   if (testLocked()) return showTestLock();
-  flash('Preparing your session test…');
-  try {
-    const arr = await callGemini(`Create 5 subjective (essay-style) questions for the university course ${c.code} "${c.title}", based on today's class. Cover: ${courseTopicsText(code)}. Each question should need a paragraph to answer. Return only a JSON array. Each item: {"q": question, "model": a 3 to 4 sentence model answer}.`, true);
-    const items = (Array.isArray(arr) ? arr : []).filter(x => x && x.q).slice(0, 5)
-      .map(x => ({ q: String(x.q), model: String(x.model || '') }));
-    if (items.length < 3) throw new Error('bad');
-    quizState(code).active = { kind: 'session', items, answers: {}, result: null };
-    saveState(); renderCourseModal(code); showTestLock();
-  } catch (e) { flash(aiError(e)); renderCourseModal(code); }
+  const t = topic || getCourseProg(code).lastTopic || '';
+  const note = sessionNoteFor(code, t);
+  let items = [];
+  if (note) {
+    flash('Preparing your session test…');
+    try {
+      const arr = await callGemini(`Create 5 multiple-choice questions for the university course ${c.code} "${c.title}", testing only the study notes below. Each question must be answerable from the notes. Return only a JSON array of 5 items. Each item: {"q": question, "options": [exactly 4 different strings], "answer": "A" | "B" | "C" | "D"}.\n\nNOTES:\n${noteFactsText(note)}`, true);
+      items = (Array.isArray(arr) ? arr : [])
+        .filter(x => x && x.q && Array.isArray(x.options) && x.options.length === 4 && /^[ABCD]$/.test(x.answer))
+        .slice(0, 5).map(x => ({ q: String(x.q), options: x.options.map(String), ans: x.answer }));
+    } catch (e) { items = []; }
+    if (items.length < 5) items = localSessionItems(note);
+  }
+  if (!items.length) { renderCourseModal(code); return flash('Your notes for this class were not saved, so the session test cannot be built.'); }
+  quizState(code).active = { kind: 'session', topic: t, items, answers: {}, result: null };
+  saveState(); renderCourseModal(code); showTestLock();
 }
 
 async function startFinalExam(code) {
@@ -1225,6 +1258,8 @@ async function startFinalExam(code) {
 
 /* Full-screen lock. It is drawn above everything and stays until the test is finished. */
 function showTestLock() {
+  const old = activeTest();
+  if (old && old.a.kind === 'session' && old.a.items && old.a.items.length && !old.a.items[0].options) { state.quiz[old.code].active = null; saveState(); }
   const t = activeTest();
   let el = document.getElementById('testLock');
   if (!t) { if (el) { el.hidden = true; el.innerHTML = ''; } return; }
@@ -1240,30 +1275,31 @@ function showTestLock() {
   el.scrollTop = y;
   updateTestSubmit();
 }
+
 function testFormHtml(t) {
   const a = t.a, c = t.c, isSession = a.kind === 'session';
   const head = `<div class="test-head"><span class="badge badge-green">${isSession ? 'Session test' : 'Final exam'}</span>
     <h2>${esc(c.code)} · ${esc(c.title)}</h2>
     <p class="muted small">${isSession
-      ? 'Answer any 3 of the 5 questions. Your answers are marked as soon as you submit. Nothing else in PulseGPA is available until you finish.'
+      ? `Answer all ${a.items.length} questions from today's notes. Your score and grade appear the moment you submit.`
       : `Answer all ${a.items.length} questions. The exam is marked as soon as you submit. Nothing else in PulseGPA is available until you finish.`}</p></div>`;
-  const body = isSession
-    ? a.items.map((it, i) => `<div class="test-item"><div class="test-question"><span class="test-num">${i + 1}</span><p>${esc(it.q)}</p></div><div class="test-answer"><label class="test-answer-label" for="ans${i}">Your answer</label><textarea id="ans${i}" rows="5" placeholder="Type your answer here" oninput="testType(${i}, this)">${esc(a.answers[i] || '')}</textarea></div></div>`).join('')
-    : a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong>${it.options.map((o, j) => {
-        const L = 'ABCD'[j];
-        const on = a.answers[i] === L;
-        return `<button type="button" role="checkbox" aria-checked="${on}" class="test-opt ${on ? 'on' : ''}" onclick="testPick(${i}, '${L}')"><span class="tick-box">${on ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span><span>${L}. ${esc(o)}</span></button>`;
-      }).join('')}</div>`).join('');
+  const body = a.items.map((it, i) => `<div class="test-q"><strong>${i + 1}. ${esc(it.q)}</strong>${it.options.map((o, j) => {
+      const L = 'ABCD'[j];
+      const on = a.answers[i] === L;
+      return `<button type="button" role="checkbox" aria-checked="${on}" class="test-opt ${on ? 'on' : ''}" onclick="testPick(${i}, '${L}')"><span class="tick-box">${on ? '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</span><span>${L}. ${esc(o)}</span></button>`;
+    }).join('')}</div>`).join('');
   const skip = isSession ? '<button class="btn btn-ghost full" type="button" onclick="skipSessionTest()">Skip for now (counts as 0)</button>' : '';
   return `<div class="test-wrap">${head}${body}<div class="test-foot">${skip}<button id="testSubmit" class="btn btn-primary full" onclick="${isSession ? 'submitSessionTest()' : 'submitFinalExam()'}">Submit</button></div></div>`;
 }
+
 function testResultHtml(t) {
   const a = t.a, c = t.c, r = a.result;
   if (a.kind === 'session') {
-    return `<div class="test-wrap"><div class="test-head"><span class="badge badge-green">Session test marked</span>
-      <h2>${r.pct}%</h2>
+    const passed = r.pct >= 40;
+    return `<div class="test-wrap"><div class="test-head"><span class="badge ${passed ? 'badge-green' : 'badge-crimson'}">${passed ? 'Passed' : 'Failed'}</span>
+      <h2>${r.correct} of ${r.total} · ${r.pct}% · Grade ${scoreToGP(r.pct).grade}</h2>
       <p class="muted small">Your test average for ${esc(c.code)} is now ${Math.round(getCourseProg(t.code).test)}%. It counts 30% of the course grade.</p></div>
-      ${r.detail.map(d => `<div class="test-q"><strong>${esc(d.q)}</strong><span class="small">Score ${d.score}/100</span><p class="muted small">${esc(d.fb)}</p></div>`).join('')}
+      ${r.detail.map((d, i) => `<div class="test-q"><div class="small"><strong>${i + 1}. ${esc(d.q)}</strong></div><span class="small ${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}
       <div class="test-foot"><button class="btn btn-primary full" onclick="closeTest()">Done</button></div></div>`;
   }
   const total = getCourseScore(getCourseProg(t.code));
@@ -1274,12 +1310,13 @@ function testResultHtml(t) {
     ${r.detail.map((d, i) => `<div class="test-q"><div class="small"><strong>${i + 1}. ${esc(d.q)}</strong></div><span class="small ${d.ok ? 'g' : 'r'}">You: ${d.your || '—'} • Answer: ${d.ans}</span></div>`).join('')}
     <div class="test-foot"><button class="btn btn-primary full" onclick="closeTest()">Done</button></div></div>`;
 }
+
 function updateTestSubmit() {
   const t = activeTest(), btn = document.getElementById('testSubmit');
   if (!t || !btn) return;
   const a = t.a, n = answeredCount(a);
-  if (a.kind === 'session') { btn.disabled = n < 3 || testMarking; btn.textContent = testMarking ? 'Marking…' : `Submit test (${n}/3 answered)`; }
-  else { btn.disabled = n < a.items.length; btn.textContent = `Submit exam (${n}/${a.items.length} answered)`; }
+  btn.disabled = n < a.items.length;
+  btn.textContent = a.kind === 'session' ? `Submit test (${n}/${a.items.length} answered)` : `Submit exam (${n}/${a.items.length} answered)`;
 }
 function testType(i, el) {
   const t = activeTest(); if (!t) return;
@@ -1289,31 +1326,36 @@ function testPick(i, L) {
   const t = activeTest(); if (!t) return;
   t.a.answers[i] = L; saveState(); showTestLock();
 }
-async function submitSessionTest() {
+
+function submitSessionTest() {
   const t = activeTest();
-  if (!t || t.a.kind !== 'session' || testMarking) return;
+  if (!t || t.a.kind !== 'session') return;
   const a = t.a, code = t.code;
-  const picks = a.items.map((it, i) => ({ i, ans: (a.answers[i] || '').trim() })).filter(x => x.ans);
-  if (picks.length < 3) return;
-  testMarking = true; updateTestSubmit(); flash('Marking your answers…');
-  try {
-    const list = picks.map(x => `Question ${x.i + 1}: ${a.items[x.i].q}\nModel answer: ${a.items[x.i].model || '(use your own knowledge)'}\nStudent answer: ${x.ans}`).join('\n\n');
-    const res = await callGemini(`You are marking a university student's answers.\n\n${list}\n\nScore each answer from 0 to 100 for accuracy and completeness. Return only JSON: {"marks": [{"question": number, "score": integer, "feedback": "2 sentences"}]}`, true,
-      pushFor('Session test marked', `Your ${code} session test has been marked. Open PulseGPA to see the score.`, 'notifyMarks'));
-    const marks = Array.isArray(res && res.marks) ? res.marks : [];
-    const detail = picks.map(x => {
-      const m = marks.find(mm => Number(mm.question) === x.i + 1) || {};
-      return { q: a.items[x.i].q, score: Math.max(0, Math.min(100, Math.round(Number(m.score) || 0))), fb: String(m.feedback || '') };
-    });
-    const pct = Math.round(detail.reduce((s, d) => s + d.score, 0) / detail.length);
-    const q = quizState(code);
-    q.testScores.push(pct);
-    getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
-    q.sessionDue = false;
-    a.result = { pct, detail };
-    saveState(); showTestLock(); updateDashboard(); renderCourses();
-  } catch (e) { flash(aiError(e)); }
-  finally { testMarking = false; updateTestSubmit(); }
+  const left = a.items.filter((_, i) => !a.answers[i]).length;
+  if (left) return flash(left + ' question(s) still unanswered');
+  let correct = 0;
+  const detail = a.items.map((it, i) => {
+    const your = a.answers[i], ok = your === it.ans;
+    if (ok) correct++;
+    const right = it.options['ABCD'.indexOf(it.ans)];
+    return { q: it.q, your, ans: it.ans, right, ok, score: ok ? 100 : 0, fb: ok ? 'Correct.' : 'Wrong. The answer is ' + it.ans + ': ' + right + '.' };
+  });
+  const total = a.items.length, pct = Math.round(correct / total * 100), grade = scoreToGP(pct).grade;
+  const q = quizState(code);
+  q.testScores.push(pct);
+  getCourseProg(code).test = q.testScores.reduce((s, x) => s + x, 0) / q.testScores.length;
+  q.sessionDue = false;
+  a.result = { pct, correct, total, detail };
+  saveState(); showTestLock(); updateDashboard(); renderCourses();
+  const passed = pct >= 40;
+  const wrong = detail.filter(d => !d.ok).map(d => '<li>' + esc(d.q) + '<br><span class="r">Correct answer: ' + d.ans + '. ' + esc(d.right) + '</span></li>').join('');
+  const body = '<p>You got <strong>' + correct + ' of ' + total + '</strong> right: <strong>' + pct + '%</strong>, grade <strong>' + grade + '</strong>. ' +
+    (passed ? 'You passed this session test.' : 'This is below the pass mark of 40%.') + '</p>' +
+    (wrong ? '<p class="small">Questions to review:</p><ol class="pop-list">' + wrong + '</ol>' : '<p class="g small">Every answer is correct.</p>') +
+    '<p class="muted small">Your test average for ' + esc(code) + ' is now ' + Math.round(getCourseProg(code).test) + '%.</p>';
+  const topic = a.topic || '';
+  showPopup('Session test: ' + pct + '% (grade ' + grade + ')', body, 'OK', topic ? 'Read notes' : '')
+    .then(r => { if (r === 'alt' && topic) openTopicNote(code, topic); });
 }
 function skipSessionTest() {
   const t = activeTest();
@@ -1521,7 +1563,7 @@ function stopAndLogTimer() {
   showPopup('Class ended', `<p><strong>${esc(code || 'Study session')}${code ? ' — ' + esc(title) : ''}</strong></p>` +
     `<p class="muted small">${esc(topic || '')}</p>` +
     `<p>${mins} min logged${code ? ' to ' + esc(code) : ''}. It stays in your Classroom and Notebook, so you can come back to it at any time.</p>`, 'Go to Classroom')
-    .then(() => { switchTab('classroom'); if (!selfStudy && code && findCourse(code)) startSessionTest(code); });
+    .then(() => { switchTab('classroom'); if (!selfStudy && code && findCourse(code)) startSessionTest(code, topic); });
 }
 /* Starting a class: check in, start the timer, and the AI lecturer teaches the next topic in the week plan. */
 async function startClass(code, topic, mode) {
@@ -1576,15 +1618,24 @@ function closeLecture() {
 }
 /* The lecture note as it was read today, for the full-screen notes page. */
 let lecNote = null;
+
 function openLectureFull() {
   if (!lecNote) return flash('The notes are not ready yet.');
-  const el = openFullPage('notePage');
-  el.onclick = null;
-  el.innerHTML = `<div class="test-wrap nb-page"><div class="doc-wrap">${noteHtml(lecNote)}</div></div>`;
+  let el = document.getElementById('lecNotes');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'lecNotes'; el.className = 'test-lock';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+    document.body.appendChild(el);
+  }
+  el.hidden = false;
+  el.innerHTML = `<button class="fs-close" type="button" aria-label="Close full screen" onclick="closeFullPage('lecNotes')"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` +
+    `<div class="test-wrap nb-page fs-notes"><div class="doc-wrap">${noteHtml(lecNote)}</div></div>`;
+  syncBackBtn();
   setTimeout(goTop, 0);
 }
 function renderLecture(code, topic, note, lastTopic, error) {
-  lecNote = note ? Object.assign({ code, topic }, note) : null;
+  lecNote = note ? Object.assign({ code, topic, createdAt: Date.now() }, note) : null;
   setTimeout(goTop, 0);
   const el = openLectureShell();
   const c = findCourse(code) || { code, title: code };
@@ -1609,10 +1660,9 @@ function renderLecture(code, topic, note, lastTopic, error) {
       <p class="muted small"><strong>Where we stopped:</strong> ${lastTopic ? esc(lastTopic) : 'This is the first lecture of the course.'}</p>
     </div>
     ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
-    <div class="test-q"><div class="lec-card-head"><strong>Lecture</strong>${note ? '<button class="btn btn-ghost btn-sm" type="button" onclick="openLectureFull()">Full screen</button>' : ''}</div>${body}</div>
-    ${askDockHtml('room', 0, !note)}
-    <div class="test-foot lec-foot">
-      <button class="btn btn-danger" type="button" onclick="endLecture()">End class</button>
+    <div class="test-q"><div class="lec-card-head"><strong>Lecture</strong>${note ? '<button class="expand-btn" type="button" aria-label="Full screen" title="Full screen" onclick="openLectureFull()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>' : ''}</div>${body}</div>
+    <div class="lec-bottom">${askDockHtml('room', 0, !note)}
+      <div class="test-foot lec-foot"><button class="btn btn-danger" type="button" onclick="endLecture()">End class</button></div>
     </div>
   </div>`;
 }
@@ -3252,8 +3302,9 @@ function syncBackBtn() {
   const btn = document.getElementById('backBtn');
   if (!btn) return;
   const top = topBackPage();
-  btn.hidden = !top;
-  document.body.classList.toggle('has-back', !!top);
+  const fullNotes = !!document.querySelector('#lecNotes:not([hidden])');
+  btn.hidden = !top || fullNotes;
+  document.body.classList.toggle('has-back', !!top && !fullNotes);
 }
 function goBackFull() {
   const top = topBackPage();

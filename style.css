@@ -920,3 +920,20 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .prog-main b { font-weight: 600; }
 .prog-main small { font-size: 13px; }
 .prog-row .badge { flex: none; }
+
+/* Lecture: Ask bar and End class sit in one block at the bottom, with no gap between them */
+#lecture .lec-bottom { position: fixed; left: 0; right: 0; bottom: 0; z-index: 970; background: #0b0b10; border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom, 0px); max-height: 60vh; overflow-y: auto; box-sizing: border-box; }
+#lecture .lec-bottom .ask-dock { position: static; bottom: auto; background: transparent; border-top: 0; padding: 8px 16px 6px; }
+#lecture .lec-bottom .lec-foot { position: static !important; width: auto; max-width: none; margin: 0; padding: 4px 16px 10px; background: transparent; border-top: 0; }
+
+/* Full-screen icon on the lecture notes */
+.expand-btn { width: 38px; height: 38px; min-width: 38px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); display: grid; place-items: center; cursor: pointer; }
+.expand-btn:active { background: rgba(255,255,255,.08); }
+
+/* Full-screen notes: only the notes, and a small X to leave */
+.fs-close { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 8px); right: max(12px, env(safe-area-inset-right, 0px)); z-index: 975; width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.22); background: rgba(20,20,26,.9); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.fs-close:active { background: rgba(255,255,255,.1); }
+.fs-notes { padding-top: 48px; }
+#lecture .lec-bottom .ask-form { padding: 0; margin: 0; }
+#lecture .lec-bottom .ask-dock { padding: 8px 16px 4px; }
+#lecture .lec-bottom .lec-foot { padding: 0 16px 10px; }
