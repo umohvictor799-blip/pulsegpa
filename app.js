@@ -133,8 +133,7 @@ const defaultState = {
   priorChecks: {},    // code|topic -> { questions, answers, feedback, at }
   examples: {},       // code|topic -> { items, at } worked examples
   weekGoal: 300,      // study minutes per 7 days
-  outcomes: {},       // code -> { titles, items, at } learning outcomes per lecture topic
-  lecturer: { name: '', email: '', hours: '' }
+  outcomes: {}        // code -> { titles, items, at } learning outcomes per lecture topic
 };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -1554,7 +1553,7 @@ function nextLectureTopic(code) {
 }
 
 /* ---------- AI lecturer: full-screen lecture, read aloud ---------- */
-let lecScript = '', lecParts = [], lecPos = 0, lecState = 'idle', lecUtter = 0;
+let lecScript = '';
 function openLectureShell() {
   let el = document.getElementById('lecture');
   if (!el) {
@@ -1567,7 +1566,6 @@ function openLectureShell() {
   return el;
 }
 function closeLecture() {
-  stopSpeaking();
   const el = document.getElementById('lecture');
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
@@ -1607,17 +1605,8 @@ function renderLecture(code, topic, note, lastTopic, error) {
     </div>
     ${outline ? `<div class="test-q"><strong>Outline</strong><ol class="small">${outline}</ol></div>` : ''}
     <div class="test-q"><div class="lec-card-head"><strong>Lecture</strong>${note ? '<button class="btn btn-ghost btn-sm" type="button" onclick="openLectureFull()">Full screen</button>' : ''}</div>${body}</div>
-    <section class="room-qa"><h3 class="room-qa-title">Ask about this lesson</h3><div id="roomQaLog" class="room-qa-log">${roomQaHtml()}</div>
-      <form class="room-qa-form" onsubmit="roomAsk(event)"><input id="roomQ" type="text" maxlength="500" placeholder="Ask a question about this lesson" autocomplete="off" /><button class="btn btn-primary" type="submit" id="roomSend" ${note ? '' : 'disabled'}>Ask</button></form></section>
+    ${askDockHtml('room', 0, !note)}
     <div class="test-foot lec-foot">
-      <div class="lec-player">
-        <button class="btn btn-ghost lec-icon" type="button" aria-label="Previous part" onclick="lecSkip(-1)" ${note ? '' : 'disabled'}>${ICON_BACK}</button>
-        <button class="btn btn-primary lec-icon" id="lecSpeak" type="button" aria-label="Play" onclick="lectureSpeak()" ${note ? '' : 'disabled'}>${ICON_PLAY}</button>
-        <button class="btn btn-ghost lec-icon" type="button" aria-label="Next part" onclick="lecSkip(1)" ${note ? '' : 'disabled'}>${ICON_NEXT}</button>
-      </div>
-      <div class="lec-meta"><small class="muted" id="lecProgress">${note ? 'Lecture audio ready' : 'Preparing the lecture…'}</small>
-        <div class="chip-row">${[0.8, 1, 1.2].map(v => `<button class="chip ${Math.abs(prefsNow().voiceRate - v) < 0.01 ? 'active' : ''}" type="button" onclick="setLecSpeed(${v})">${v}x</button>`).join('')}</div>
-      </div>
       <button class="btn btn-danger" type="button" onclick="endLecture()">End class</button>
     </div>
   </div>`;
@@ -1632,143 +1621,13 @@ function lectureScript(code, topic, note) {
   parts.push('That ends today\'s lecture. Your session test is next.');
   return parts.join(' ');
 }
-function chunkText(text, max) {
-  const out = []; let cur = '';
-  text.split(/(?<=[.!?])\s+/).forEach(sen => {
-    if (cur && (cur + ' ' + sen).length > max) { out.push(cur.trim()); cur = sen; }
-    else cur = cur ? cur + ' ' + sen : sen;
-  });
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
 const ICON_PLAY = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
 const ICON_PAUSE = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
 const ICON_BACK = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="19 5 9 12 19 19 19 5"/><rect x="5" y="5" width="2.5" height="14"/></svg>';
 const ICON_NEXT = '<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="5 5 15 12 5 19 5 5"/><rect x="16.5" y="5" width="2.5" height="14"/></svg>';
-let lecWatch = null, lecKeep = null;
-function voiceList() {
-  if (!('speechSynthesis' in window)) return [];
-  return speechSynthesis.getVoices() || [];
-}
 /* The chosen voice if the student picked one, otherwise the best English voice on the device. */
-function pickVoice() {
-  const all = voiceList();
-  const saved = prefsNow().voiceName || '';
-  if (saved) { const v = all.find(x => x.name === saved); if (v) return v; }
-  const en = all.filter(v => /^en/i.test(v.lang));
-  const pool = en.length ? en : all;
-  const prefs = [/Google UK English Female/i, /Google US English/i, /Samantha|Karen|Daniel|Moira/i, /Microsoft (Aria|Jenny|Libby|Sonia)/i, /natural/i];
-  for (const rx of prefs) { const v = pool.find(x => rx.test(x.name)); if (v) return v; }
-  return pool[0] || null;
-}
-function populateVoiceOptions(selected) {
-  const sel = document.getElementById('setVoiceName');
-  if (!sel) return;
-  const all = voiceList().slice().sort((x, y) => (/^en/i.test(y.lang) - /^en/i.test(x.lang)) || x.name.localeCompare(y.name));
-  if (!all.length) { sel.innerHTML = '<option value="">No voices found yet on this device</option>'; sel.value = ''; return; }
-  sel.innerHTML = '<option value="">Automatic (best available)</option>' + all.map(v => '<option value="' + esc(v.name) + '">' + esc(v.name) + ' (' + esc(v.lang) + ')</option>').join('');
-  sel.value = selected && all.some(v => v.name === selected) ? selected : '';
-}
 /* Speaks a line and reports: started, silent (no sound within 4 seconds), error or unsupported. */
-function speakWithVoice(text, voice, rate, cb) {
-  if (!('speechSynthesis' in window)) return cb('unsupported');
-  speechSynthesis.cancel();
-  try { speechSynthesis.resume(); } catch (e) { /* ignore */ }
-  const u = new SpeechSynthesisUtterance(text);
-  if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
-  u.rate = rate || 0.92;
-  let started = false;
-  const t = setTimeout(() => { if (!started) { speechSynthesis.cancel(); cb('silent'); } }, 4000);
-  u.onstart = () => { started = true; clearTimeout(t); cb('started'); };
-  u.onerror = e => { clearTimeout(t); if (!started && e.error !== 'interrupted' && e.error !== 'canceled') cb('error'); };
-  speechSynthesis.speak(u);
-}
-function testLectureVoice() {
-  const name = document.getElementById('setVoiceName').value;
-  const v = name ? voiceList().find(x => x.name === name) : pickVoice();
-  const out = document.getElementById('voiceTestResult');
-  if (out) out.textContent = 'Testing the voice…';
-  speakWithVoice('Hello. I am your Pulse GPA lecturer. This is how your lectures will sound.', v, prefsNow().voiceRate, s => {
-    if (!out) return;
-    out.textContent = s === 'started' ? 'Works. This voice will read your lectures.'
-      : s === 'silent' ? 'No sound from this voice. Pick another, or check your phone\'s text-to-speech settings.'
-      : s === 'unsupported' ? 'This browser cannot read text aloud.' : 'This voice failed. Pick another.';
-  });
-}
-function setPlayerUI() {
-  const playing = lecState === 'playing';
-  const b = document.getElementById('lecSpeak');
-  if (b) { b.innerHTML = playing ? ICON_PAUSE : ICON_PLAY; b.setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
-  const p = document.getElementById('lecProgress');
-  if (p) p.textContent = lecState === 'idle' && lecPos >= lecParts.length && lecParts.length ? 'Lecture finished' : lecParts.length ? 'Part ' + (lecPos + 1) + ' of ' + lecParts.length : 'Lecture audio ready';
-}
 /* Chrome stops long speech after about fifteen seconds; a short pause and resume keeps it going. */
-function startKeepAlive() {
-  stopKeepAlive();
-  lecKeep = setInterval(() => {
-    if (lecState === 'playing' && speechSynthesis.speaking && !speechSynthesis.paused) { speechSynthesis.pause(); speechSynthesis.resume(); }
-  }, 10000);
-}
-function stopKeepAlive() { clearInterval(lecKeep); lecKeep = null; }
-function stopSpeaking() {
-  lecUtter++;
-  lecState = 'idle'; lecPos = 0; lecParts = [];
-  clearTimeout(lecWatch); stopKeepAlive();
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  setPlayerUI();
-}
-function lectureSpeak() {
-  if (!('speechSynthesis' in window)) return flash('Listening is not available in this browser.');
-  if (lecState === 'playing') { speechSynthesis.pause(); lecState = 'paused'; stopKeepAlive(); return setPlayerUI(); }
-  if (lecState === 'paused') { speechSynthesis.resume(); lecState = 'playing'; startKeepAlive(); return setPlayerUI(); }
-  if (!lecScript) return flash('The lecture is still being prepared.');
-  if (!lecParts.length || lecPos >= lecParts.length) { lecParts = chunkText(lecScript, 180); lecPos = 0; }
-  lecState = 'playing';
-  startKeepAlive();
-  speakPart();
-}
-function speakPart(noVoice) {
-  const id = ++lecUtter;
-  if (lecPos >= lecParts.length) { lecState = 'idle'; stopKeepAlive(); return setPlayerUI(); }
-  if (!('speechSynthesis' in window)) { lecState = 'idle'; setPlayerUI(); return flash('Listening is not available in this browser.'); }
-  try { speechSynthesis.cancel(); speechSynthesis.resume(); } catch (e) { /* ignore */ }
-  const u = new SpeechSynthesisUtterance(lecParts[lecPos]);
-  const v = noVoice ? null : pickVoice();
-  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
-  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
-  let started = false;
-  clearTimeout(lecWatch);
-  lecWatch = setTimeout(() => {
-    if (id !== lecUtter || started) return;
-    try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
-    if (v && !noVoice) return speakPart(true); // the chosen voice is silent here: use the phone's own voice
-    lecState = 'idle'; stopKeepAlive(); setPlayerUI();
-    flash('No sound from this phone. Turn the volume up, or choose another voice in Settings and test it.');
-  }, 5000);
-  u.onstart = () => { started = true; clearTimeout(lecWatch); };
-  u.onend = () => { if (id !== lecUtter || lecState !== 'playing') return; lecPos++; speakPart(); };
-  u.onerror = e => {
-    if (id !== lecUtter) return;
-    clearTimeout(lecWatch);
-    if (e.error === 'interrupted' || e.error === 'canceled') return;
-    if (v && !noVoice) return speakPart(true);
-    lecState = 'idle'; stopKeepAlive(); setPlayerUI();
-    flash('The lecture voice stopped. Try another voice in Settings.');
-  };
-  speechSynthesis.speak(u);
-  setPlayerUI();
-}
-function lecSkip(step) {
-  if (!lecParts.length) return;
-  lecPos = Math.max(0, Math.min(lecParts.length - 1, lecPos + step));
-  if (lecState === 'playing' || lecState === 'paused') { lecState = 'playing'; speakPart(); } else setPlayerUI();
-}
-function setLecSpeed(v) {
-  state.prefs = Object.assign({}, state.prefs || {}, { voiceRate: v });
-  saveState();
-  document.querySelectorAll('#lecSpeed .chip, .lec-meta .chip').forEach(b => b.classList.toggle('active', b.textContent === v + 'x'));
-  if (lecState === 'playing') speakPart();
-}
 function endLecture() {
   stopAndLogTimer();
 }
@@ -1895,7 +1754,7 @@ function copyCoachLetter() {
 
 /* ---------- settings, backup, reset ---------- */
 function prefsNow() {
-  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard', voiceRate: 0.92, textSize: 'normal' }, state.prefs || {});
+  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard', textSize: 'normal' }, state.prefs || {});
 }
 function applyPrefs() {
   const P = prefsNow();
@@ -1909,10 +1768,6 @@ function openSettings() {
   document.getElementById('setNotifyNotes').checked = P.notifyNotes;
   document.getElementById('setNotifyMarks').checked = P.notifyMarks;
   document.getElementById('setNotifyClass').checked = P.notifyClass;
-  document.getElementById('setVoiceRate').value = P.voiceRate;
-  document.getElementById('setVoiceRateLabel').textContent = Number(P.voiceRate).toFixed(2) + 'x';
-  populateVoiceOptions(P.voiceName);
-  const vt = document.getElementById('voiceTestResult'); if (vt) vt.textContent = '';
   document.getElementById('setTextSize').value = P.textSize;
   renderNotifStatus();
   const syncNote = cloudUser
@@ -1932,8 +1787,6 @@ function saveSettings() {
     notifyNotes: document.getElementById('setNotifyNotes').checked,
     notifyMarks: document.getElementById('setNotifyMarks').checked,
     notifyClass: document.getElementById('setNotifyClass').checked,
-    voiceRate: Number(document.getElementById('setVoiceRate').value) || 0.92,
-    voiceName: document.getElementById('setVoiceName').value || '',
     textSize: document.getElementById('setTextSize').value === 'large' ? 'large' : 'normal'
   };
   applyPrefs();
@@ -2226,10 +2079,11 @@ Requirements:
 - Each subtopic "explanation" must be 2 to 3 clear sentences: what the idea is and why it matters.
 - Define every technical term the first time it appears.
 - Each subtopic gives 2 "keyPoints" (short statements) and one short "example" of one or two sentences.
+- "diagram" on a subtopic: a short plain-text diagram made from characters (boxes with + - |, arrows with > or v) when the idea has parts that relate to each other; otherwise an empty string.
 - "keyTerms": 4 important terms, each with a short meaning.
 - "reviewQuestions": 3 questions a student can answer from this note.
 ${NOTE_DETAIL[noteDetailNow()]}
-Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
+Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string, "diagram": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
 Plain English. No markdown symbols, no references, no URLs.`;
   const data = await callGemini(prompt, true, pushFor('Your notes are ready', `${topic} (${code}) is saved in your Notebook.`, 'notifyNotes'));
   return sanitizeNote(data, topic);
@@ -2244,7 +2098,8 @@ function sanitizeNote(data, topic) {
       heading: str(t.heading, 160),
       explanation: str(t.explanation, 2500),
       keyPoints: arr(t.keyPoints).map(k => str(k, 400)).filter(Boolean).slice(0, 8),
-      example: str(t.example, 1200)
+      example: str(t.example, 1200),
+      diagram: str(t.diagram, 1500)
     }))
   })).filter(s => s.subtopics.length || s.explanation);
   if (!sections.length) throw new Error('invalid_json');
@@ -2301,12 +2156,12 @@ function noteHtml(n) {
       s += `<h3>${i + 1}.${j + 1} ${esc(t.heading)}</h3>`;
       if (t.explanation) s += `<p>${esc(t.explanation)}</p>`;
       if (t.keyPoints && t.keyPoints.length) s += `<ul>${t.keyPoints.map(k => `<li>${esc(k)}</li>`).join('')}</ul>`;
+      if (t.diagram) s += `<pre class="doc-diagram">${esc(t.diagram)}</pre>`;
       if (t.example) s += `<blockquote class="doc-ex"><strong>Worked example.</strong> ${esc(t.example)}</blockquote>`;
     });
     parts.push(s + '</section>');
   });
   if (n.keyTerms && n.keyTerms.length) parts.push(`<section class="doc-sec"><h2>Key terms</h2><dl class="doc-terms">${n.keyTerms.map(k => `<dt>${esc(k.term)}</dt><dd>${esc(k.meaning)}</dd>`).join('')}</dl></section>`);
-  if (n.reviewQuestions && n.reviewQuestions.length) parts.push(`<section class="doc-sec"><h2>Questions to test yourself</h2><ol>${n.reviewQuestions.map(q => `<li>${esc(q)}</li>`).join('')}</ol></section>`);
   return `<article class="doc-page">${head}${parts.join('')}<footer class="doc-foot">Pulse GPA · ${esc(c.code)} · Study notes</footer></article>`;
 }
 /* Asking about a note now opens the note page, where the question box is. */
@@ -2399,7 +2254,7 @@ function liveSlot() {
 
 /* ---------- Pulse GPA AI: a lecturer you can ask at any time (no class needed) ---------- */
 const ASK_MAX = 40;
-const ASK_PERSONA = 'You are Pulse GPA AI, a patient and friendly university lecturer for a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach the way a good lecturer does: start with the core idea, give one worked example, then ask a short check question. Keep replies under 200 words unless the student asks for more. Do not claim to see the student\'s notes, results or files.';
+const ASK_PERSONA = 'You are PulseGPA AI, the strict lecturer of a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach properly: start from first principles, define terms, give concrete examples, and correct every wrong statement plainly. Do not flatter, do not praise effort, and do not use pet names, titles, emojis or closing pleasantries. If the student is vague or wrong, say so and make them restate it. Give as much detail as the question needs and no more. End a teaching answer with one pointed question the student must answer next. Do not claim to see the student\'s notes, results or files.';
 let askBusy = false;
 function askHistory() { return Array.isArray(state.askChat) ? state.askChat : []; }
 function openAskAI() {
@@ -2457,7 +2312,7 @@ async function askSend(q) {
   const wait = document.createElement('div'); wait.className = 'ask-msg ai muted'; wait.textContent = 'Pulse GPA AI is typing…'; log.appendChild(wait); log.scrollTop = log.scrollHeight;
   const courses = myCourses().map(c => c.code + ' ' + c.title).join('; ') || 'no courses yet';
   const convo = askHistory().filter(m => m.role !== 'err').slice(-10).map(m => (m.role === 'user' ? 'Student: ' : 'Pulse GPA AI: ') + m.text).join('\n');
-  const prompt = ASK_PERSONA + '\nThe student is taking: ' + courses + '.\n\nConversation so far:\n' + convo + '\n\nReply as Pulse GPA AI to the student\'s last message.';
+  const prompt = ASK_PERSONA + '\nThe student is taking: ' + courses + '.\n\nConversation so far:\n' + convo + '\n\n' + askGreeting(!askHistory().some(m => m.role === 'ai')) + ' Reply to the student\'s last message.';
   let reply;
   try { reply = await callGemini(prompt, false, null, true); state.askChat = askHistory().concat([{ role: 'ai', text: reply }]).slice(-ASK_MAX); }
   catch (err) { state.askChat = askHistory().concat([{ role: 'err', text: aiError(err) }]).slice(-ASK_MAX); }
@@ -2538,6 +2393,7 @@ async function roomAsk(e) {
   const q = (input.value || '').trim();
   if (!q) return;
   input.value = '';
+  askSheetToggle('room', true);
   roomQa.push({ role: 'user', text: q });
   const sendBtn = document.getElementById('roomSend');
   if (sendBtn) sendBtn.disabled = true;
@@ -2546,7 +2402,7 @@ async function roomAsk(e) {
   const code = state.timer.code || '';
   const c = findCourse(code) || { code, title: code };
   const excerpt = (lecScript || '').slice(0, 3500);
-  const prompt = ASK_PERSONA + '\nThe student is in a self-study room for ' + c.code + ' ' + c.title + ', lesson "' + (state.timer.topic || '') + '". Lesson notes (excerpt): ' + excerpt + '\n\nStudent question: ' + q + '\n\nAnswer clearly and briefly, under 150 words, like a lecturer.';
+  const prompt = ASK_PERSONA + '\nThe student is in a self-study room for ' + c.code + ' ' + c.title + ', lesson "' + (state.timer.topic || '') + '". Lesson notes (excerpt): ' + excerpt + '\n\nStudent question: ' + q + '\n\n' + askGreeting(!roomQa.some(m => m.role === 'ai'));
   try { roomQa.push({ role: 'ai', text: await callGemini(prompt, false, null, true) }); }
   catch (err) { roomQa.push({ role: 'ai', text: aiError(err) }); }
   if (sendBtn) sendBtn.disabled = false;
@@ -3187,6 +3043,77 @@ async function practiceQuiz(code) {
       ${items.map((x, i) => `<details class="practice-item"><summary>${i + 1}. ${esc(x.q)}</summary><p class="small">${esc(x.a)}</p></details>`).join('')}</div>`;
   } catch (err) { box.innerHTML = `<p class="small muted">${esc(aiError(err))}</p>`; }
 }
+
+/* ---------- Ask bar (always at the bottom), answer sheet, questions in a note ---------- */
+var askSheetOpen = { note: false, room: false };
+function askSheetToggle(kind, show) {
+  askSheetOpen[kind] = !!show;
+  const el = document.getElementById(kind === 'note' ? 'noteQaLogSheet' : 'roomQaLogSheet');
+  if (el) el.hidden = !show;
+}
+function askGreeting(first) {
+  return first
+    ? 'Start your reply with exactly this line: "' + greetingText() + '. I am your PulseGPA AI lecturer." Then answer the question directly.'
+    : 'Do not greet the student. Go straight to the answer.';
+}
+function askDockHtml(kind, id, disabled) {
+  const isNote = kind === 'note';
+  const logHtml = isNote ? noteQaHtml(id) : roomQaHtml();
+  const sub = isNote ? 'noteAsk(event, ' + id + ')' : 'roomAsk(event)';
+  return '<div class="ask-dock ' + (isNote ? '' : 'ask-dock-lec') + '">' +
+    '<div class="ask-sheet" id="' + (isNote ? 'noteQaLogSheet' : 'roomQaLogSheet') + '" ' + (askSheetOpen[kind] ? '' : 'hidden') + '>' +
+      '<div class="ask-sheet-head"><span class="small muted">Answers</span><button class="btn btn-ghost btn-sm" type="button" onclick="askSheetToggle(\'' + kind + '\', false)">Close</button></div>' +
+      '<div id="' + (isNote ? 'noteQaLog' : 'roomQaLog') + '">' + logHtml + '</div>' +
+    '</div>' +
+    '<form class="ask-form" onsubmit="' + sub + '">' +
+      '<input id="' + (isNote ? 'noteQ' : 'roomQ') + '" type="text" maxlength="500" placeholder="Ask a question" autocomplete="off" />' +
+      '<button class="btn btn-primary" type="submit" id="' + (isNote ? 'noteSend' : 'roomSend') + '"' + (disabled ? ' disabled' : '') + '>Ask</button>' +
+    '</form></div>';
+}
+function questionsHtml(n) {
+  const qs = n.reviewQuestions || [];
+  if (!qs.length) return '';
+  const ans = n.answers || {}, fb = n.feedback || {};
+  return '<section class="glass questions-card"><h3>Questions</h3><p class="muted small">Answer in your own words, then check your answer.</p>' +
+    qs.map((q, i) => '<div class="q-item"><p><strong>' + (i + 1) + '. ' + esc(q) + '</strong></p>' +
+      '<textarea class="input q-answer" id="qa_' + n.id + '_' + i + '" rows="5" maxlength="2000" placeholder="Write your answer here">' + esc(ans[i] || '') + '</textarea>' +
+      '<div class="q-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="saveAnswer(' + n.id + ', ' + i + ')">Save</button>' +
+      '<button class="btn btn-primary btn-sm" type="button" onclick="checkAnswer(' + n.id + ', ' + i + ')">Check my answer</button></div>' +
+      '<div class="q-feedback" id="qf_' + n.id + '_' + i + '">' + (fb[i] ? fmtAi(fb[i]) : '') + '</div></div>').join('') +
+    '</section>';
+}
+function saveAnswer(id, i) {
+  const n = state.notes.find(x => x.id === id);
+  const el = document.getElementById('qa_' + id + '_' + i);
+  if (!n || !el) return;
+  n.answers = n.answers || {};
+  n.answers[i] = el.value.trim().slice(0, 2000);
+  saveState();
+  flash('Answer saved');
+}
+async function checkAnswer(id, i) {
+  const n = state.notes.find(x => x.id === id);
+  const el = document.getElementById('qa_' + id + '_' + i);
+  const out = document.getElementById('qf_' + id + '_' + i);
+  if (!n || !el || !out) return;
+  const ans = el.value.trim();
+  if (!ans) return flash('Write your answer first');
+  saveAnswer(id, i);
+  const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
+  out.innerHTML = '<p class="small muted">Checking…</p>';
+  const excerpt = String(noteToText(n) || '').slice(0, 3000);
+  const prompt = 'You are the lecturer for ' + c.code + ' "' + c.title + '". Question: ' + n.reviewQuestions[i] + '\nStudent answer: ' + ans + '\n\nNote:\n' + excerpt +
+    '\n\nSay whether the answer is correct, partly correct or wrong. Then give the correct answer, and say what to fix. Plain English, no greeting, no markdown symbols. Be as detailed as the answer needs.';
+  try {
+    const text = await callGemini(prompt, false);
+    n.feedback = n.feedback || {};
+    n.feedback[i] = text;
+    saveState();
+    out.innerHTML = fmtAi(text);
+  } catch (err) { out.innerHTML = '<p class="small muted">' + esc(aiError(err)) + '</p>'; }
+}
+
+/* Progress: one plain row per course, so the text has the full width of the phone. */
 function progressCardHtml() {
   const rows = myCourses().map(c => {
     const prog = getCourseProg(c.code);
@@ -3197,37 +3124,12 @@ function progressCardHtml() {
   });
   if (!rows.length) return '';
   rows.sort((a, b) => (b.flagged - a.flagged) || ((a.score == null ? 101 : a.score) - (b.score == null ? 101 : b.score)));
-  return `<section class="cls-list progress-card"><div class="cls-list-title">Your progress</div>${rows.map(r => `<div class="cls-row">
-    <div class="cls-main"><div class="cls-course">${esc(r.c.code)} — ${esc(r.c.title)}</div>
-    <div class="muted small">${r.score == null ? 'Score not final yet' : 'Score ' + Math.round(r.score) + ' / 100'} · ${r.att} classes attended</div></div>
-    <div class="cls-act">${r.flagged ? '<span class="badge badge-crimson">Revisit</span>' : '<span class="badge">On track</span>'}</div></div>`).join('')}</section>`;
+  return '<section class="cls-list progress-card"><div class="cls-list-title">Your progress</div>' +
+    rows.map(r => '<div class="prog-row"><div class="prog-main"><b>' + esc(r.c.code) + ' · ' + esc(r.c.title) + '</b>' +
+      '<small class="muted">' + (r.score == null ? 'Score not final yet' : 'Score ' + Math.round(r.score) + ' / 100') + ' · ' + r.att + ' classes attended</small></div>' +
+      '<span class="badge' + (r.flagged ? ' badge-crimson' : '') + '">' + (r.flagged ? 'Revisit' : 'On track') + '</span></div>').join('') +
+    '</section>';
 }
-function lecturerCardHtml() {
-  const l = state.lecturer || {};
-  if (l.name || l.email) {
-    return `<section class="cls-list lecturer-card glass"><div class="cls-list-title">Your lecturer</div>
-      <p><strong>${esc(l.name || 'Lecturer')}</strong></p>
-      ${l.hours ? `<p class="small muted">Office hours: ${esc(l.hours)}</p>` : ''}
-      <div class="cls-add">${l.email ? `<a class="btn btn-primary btn-sm" href="mailto:${esc(l.email)}">Email</a>` : ''}<button class="btn btn-ghost btn-sm" type="button" onclick="editLecturer()">Edit</button></div></section>`;
-  }
-  return `<section class="cls-list lecturer-card glass"><div class="cls-list-title">Your lecturer</div>
-    <p class="small muted">Add your lecturer so you can reach them from here.</p>
-    <div class="lec-form"><input id="lecName" class="input" type="text" placeholder="Lecturer's name" maxlength="80">
-    <input id="lecEmail" class="input" type="email" placeholder="Email" maxlength="120">
-    <input id="lecHours" class="input" type="text" placeholder="Office hours, e.g. Mon 10 to 12, Room 4" maxlength="120">
-    <button class="btn btn-primary btn-sm" type="button" onclick="saveLecturer()">Save lecturer</button></div></section>`;
-}
-function saveLecturer() {
-  const name = (document.getElementById('lecName').value || '').trim();
-  const email = (document.getElementById('lecEmail').value || '').trim();
-  const hours = (document.getElementById('lecHours').value || '').trim();
-  if (!name && !email) return flash("Add the lecturer's name or email");
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return flash('That email does not look right');
-  state.lecturer = { name, email, hours };
-  saveState(); renderClassroom();
-  flash('Lecturer saved');
-}
-function editLecturer() { state.lecturer = { name: '', email: '', hours: '' }; saveState(); renderClassroom(); }
 
 function renderClassroom() {
   const root = document.getElementById('classRoot');
@@ -3279,7 +3181,7 @@ function renderClassroom() {
   }).join('');
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
     ${liveCard}${finishedCard}${reviewCardHtml()}
-    ${hero}${habitCardHtml()}${progressCardHtml()}${lecturerCardHtml()}
+    ${hero}${habitCardHtml()}${progressCardHtml()}
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
     <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
 }
@@ -3303,7 +3205,6 @@ function openFullPage(id) {
   return el;
 }
 function closeFullPage(id) {
-  if (id === 'notePage' && noteAudio.state !== 'idle') noteListenStop();
   const el = document.getElementById(id);
   if (el) { el.hidden = true; el.innerHTML = ''; }
   syncBackBtn();
@@ -3323,7 +3224,6 @@ function syncBackBtn() {
 function goBackFull() {
   const top = topBackPage();
   if (!top) return syncBackBtn();
-  if (top.id === 'lecture') stopSpeaking();
   closeFullPage(top.id);
 }
 function clsGrow(el) {
@@ -3353,55 +3253,17 @@ function openCourseNotes(code) {
   goTop();
 }
 /* Listen to a note as an audiobook: read in order, pause and resume, keeps going while you walk. */
-let noteAudio = { id: null, chunks: [], i: 0, state: 'idle' };
-function noteChunks(text) {
-  const parts = String(text || '').split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
-  const out = []; let cur = '';
-  parts.forEach(p => { if ((cur + ' ' + p).length > 220 && cur) { out.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p; });
-  if (cur) out.push(cur);
-  return out;
-}
-function noteListenStatus(msg) { const el = document.getElementById('nlStatus'); if (el) el.textContent = msg; const b = document.getElementById('nlPlay'); if (b) b.textContent = noteAudio.state === 'playing' ? 'Pause' : (noteAudio.state === 'paused' ? 'Resume' : 'Listen'); }
-function noteListenSpeakNext() {
-  if (noteAudio.i >= noteAudio.chunks.length) { noteAudio.state = 'idle'; noteAudio.i = 0; noteListenStatus('Finished. Tap Listen to hear it again.'); return; }
-  const v = noteAudio.useDefault ? null : pickVoice();
-  const u = new SpeechSynthesisUtterance(noteAudio.chunks[noteAudio.i]);
-  if (v) u.voice = v; else u.lang = 'en-GB';
-  u.rate = prefsNow().voiceRate || 0.92; u.pitch = 1.02; u.volume = 1;
-  u.onend = () => { if (noteAudio.state === 'playing') { noteAudio.i++; noteListenSpeakNext(); } };
-  u.onerror = e => {
-    if (noteAudio.state !== 'playing' || e.error === 'interrupted' || e.error === 'canceled') return;
-    if (v && !noteAudio.useDefault) { noteAudio.useDefault = true; return noteListenSpeakNext(); }
-    noteAudio.i++; noteListenSpeakNext();
-  };
-  try { speechSynthesis.resume(); } catch (e) { /* ignore */ }
-  speechSynthesis.speak(u);
-  noteListenStatus('Reading part ' + (noteAudio.i + 1) + ' of ' + noteAudio.chunks.length);
-}
-function noteListen(id) {
-  if (!('speechSynthesis' in window)) return flash('Listening is not supported on this phone browser.');
-  if (noteAudio.id !== id) { speechSynthesis.cancel(); const n = state.notes.find(x => x.id === id); if (!n) return; noteAudio = { id, chunks: noteChunks(noteToText(n)), i: 0, state: 'idle' }; }
-  if (noteAudio.state === 'playing') { speechSynthesis.pause(); noteAudio.state = 'paused'; noteListenStatus('Paused'); return; }
-  if (noteAudio.state === 'paused') { speechSynthesis.resume(); noteAudio.state = 'playing'; noteListenStatus('Reading…'); return; }
-  speechSynthesis.cancel(); noteAudio.state = 'playing'; noteListenSpeakNext();
-}
-function noteListenStop() { try { speechSynthesis.cancel(); } catch (e) { /* ignore */ } noteAudio = { id: null, chunks: [], i: 0, state: 'idle' }; noteListenStatus('Stopped'); }
-function noteListenBar(id) {
-  return `<div class="note-listen"><button class="btn btn-primary btn-sm" id="nlPlay" type="button" onclick="noteListen(${id})">Listen</button><button class="btn btn-ghost btn-sm" type="button" onclick="noteListenStop()">Stop</button><span id="nlStatus" class="small muted">Listen to this note while you are away from the screen</span></div>`;
-}
 function openNote(id) {
   const n = state.notes.find(x => x.id === id);
   if (!n) return flash('That note is no longer saved.');
   const el = openFullPage('notePage');
   el.innerHTML = `<div class="test-wrap nb-page">
-    ${noteListenBar(id)}
     <div class="nb-bar">
       <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
     <div class="doc-wrap">${noteHtml(n)}</div>
     ${practiceHtml(n)}
-    <section class="room-qa nb-qa"><h3 class="room-qa-title">Ask about this note</h3>
-      <div id="noteQaLog" class="room-qa-log">${noteQaHtml(id)}</div>
-      <form class="room-qa-form" onsubmit="noteAsk(event, ${id})"><input id="noteQ" type="text" maxlength="500" placeholder="Ask a question about this note" autocomplete="off" /><button class="btn btn-primary" type="submit" id="noteSend">Ask</button></form></section>
+    ${questionsHtml(n)}
+    ${askDockHtml('note', id)}
   </div>`;
   el.onclick = e => {
     const back = e.target.closest('[data-back]');
@@ -3426,6 +3288,7 @@ async function noteAsk(e, id) {
   const n = state.notes.find(x => x.id === id);
   if (!n) return;
   input.value = '';
+  askSheetToggle('note', true);
   const list = (noteQa[id] = noteQa[id] || []);
   list.push({ role: 'user', text: q });
   const btn = document.getElementById('noteSend');
@@ -3439,7 +3302,7 @@ async function noteAsk(e, id) {
   paint(true);
   const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
   const excerpt = String(n.body || noteToText(n) || '').slice(0, 3500);
-  const prompt = ASK_PERSONA + '\nThe student is reading their saved note "' + (n.topic || '') + '" for ' + c.code + ' ' + c.title + '. Note:\n' + excerpt + '\n\nStudent question: ' + q + '\n\nAnswer clearly and briefly, under 150 words, using the note where it helps.';
+  const prompt = ASK_PERSONA + '\nThe student is reading their saved note "' + (n.topic || '') + '" for ' + c.code + ' ' + c.title + '. Note:\n' + excerpt + '\n\nStudent question: ' + q + '\n\n' + askGreeting(!list.some(m => m.role === 'ai'));
   try { list.push({ role: 'ai', text: await callGemini(prompt, false, null, true) }); }
   catch (err) { list.push({ role: 'ai', text: aiError(err) }); }
   logActivity({ type: 'question', code: n.code || '', topic: n.topic || '' });
@@ -3522,4 +3385,3 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && tab && tab.classList.contains('active')) renderClassroom();
 });
 
-if ('speechSynthesis' in window) speechSynthesis.addEventListener('voiceschanged', () => populateVoiceOptions(prefsNow().voiceName));
