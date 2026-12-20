@@ -132,7 +132,9 @@ const defaultState = {
   reviews: [],        // [{ code, topic, stage, due }] topics to review again (spacing)
   priorChecks: {},    // code|topic -> { questions, answers, feedback, at }
   examples: {},       // code|topic -> { items, at } worked examples
-  weekGoal: 300       // study minutes per 7 days
+  weekGoal: 300,      // study minutes per 7 days
+  outcomes: {},       // code -> { titles, items, at } learning outcomes per lecture topic
+  lecturer: { name: '', email: '', hours: '' }
 };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -2914,7 +2916,7 @@ function clsCoursesHtml() {
         const label = p.kind === 'test' ? 'Test' : p.kind === 'exam' ? 'Exam' : 'Revision';
         return '<div class="cls-topic cls-topic-special"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b><small class="muted">' + label + '</small></div></div>';
       }
-      return '<div class="cls-topic"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b></div>' +
+      return '<div class="cls-topic"><span class="cls-wk">W' + p.week + '</span><div class="cls-topic-main"><b>' + esc(p.title) + '</b>' + outcomeLine(c.code, p.title) + '</div>' +
         '<button class="btn btn-primary btn-sm" type="button" onclick="clsRead(\'' + esc(c.code) + '\',' + p.week + ')">Read notes</button></div>';
     }).join('');
     return '<details class="cls-course-card glass">' +
@@ -2922,7 +2924,7 @@ function clsCoursesHtml() {
       '<small class="muted">' + lectures.length + ' topics</small></summary>' +
       '<div class="cls-course-body">' +
         '<p class="small"><strong>' + lectures.length + ' lecture topics</strong> · ' + (prog.lectureNo || 0) + ' classes done</p>' +
-        '<div class="cls-topics">' + topicRows + '</div>' +
+        courseExtrasHtml(c) + '<div class="cls-topics">' + topicRows + '</div>' +
         '<div class="cls-add"><input id="clsNew_' + esc(c.code) + '" class="input" type="text" placeholder="Add a topic, e.g. Network protocols" maxlength="120">' +
         '<button class="btn btn-ghost btn-sm" type="button" onclick="clsAddTopic(\'' + esc(c.code) + '\')">Add topic</button></div>' +
       '</div></details>';
@@ -3105,6 +3107,107 @@ async function priorFeedback(id) {
   }
 }
 
+/* ---------- Course outline, learning outcomes, practice quiz, progress, lecturer ---------- */
+function outcomeLine(code, title) {
+  const o = (state.outcomes || {})[code];
+  if (!o) return '';
+  const i = (o.titles || []).indexOf(title);
+  return i >= 0 && o.items[i] ? '<small class="cls-outcome">' + esc(o.items[i]) + '</small>' : '';
+}
+function courseExtrasHtml(c) {
+  const prog = getCourseProg(c.code);
+  const score = getCourseScore(prog);
+  const hasOut = !!(state.outcomes || {})[c.code];
+  const meta = [c.level ? 'Level ' + c.level : '', c.sem || '', c.units ? c.units + ' units' : ''].filter(Boolean).join(' · ');
+  return `<div class="course-outline glass">
+    <div class="cls-list-title">Course outline</div>
+    ${meta ? `<p class="small">${esc(meta)}</p>` : ''}
+    <p class="small muted">Grading: attendance 20, tests 30, final exam 50. Pass mark 40.</p>
+    <p class="small muted">Continuous assessment test in week ${TEST_WEEK} (covers weeks 1 to 6). Revision in week ${REVISION_WEEK}. Final exam in week ${EXAM_WEEK}.</p>
+    <p class="small">Your score so far: <strong>${score == null ? 'not final yet' : Math.round(score) + ' / 100'}</strong>${score != null && score < 40 ? ' <span class="badge badge-crimson">Below pass mark</span>' : ''}</p>
+    <div class="cls-add"><button class="btn btn-ghost btn-sm" type="button" onclick="makeOutcomes('${esc(c.code)}')">${hasOut ? 'Refresh learning outcomes' : 'Make learning outcomes'}</button>
+    <button class="btn btn-ghost btn-sm" type="button" onclick="practiceQuiz('${esc(c.code)}')">Practice quiz</button></div>
+    <div id="pq_${esc(c.code)}"></div>
+  </div>`;
+}
+async function makeOutcomes(code) {
+  const c = findCourse(code) || { code, title: code };
+  const titles = weekPlan(code).filter(p => p.kind === 'lecture').map(p => p.title);
+  if (!titles.length) return;
+  flash('Writing learning outcomes…');
+  const prompt = `You are the lecturer for ${c.code} "${c.title}" (B.Tech. Cybersecurity, Nigerian university). For each topic below, write one learning outcome that starts with "By the end of this topic, you should be able to" and then one specific action (for example explain, compare, configure, identify). Keep each under 25 words. Plain English, no markdown symbols. Topics in order:\n${titles.map((t, i) => (i + 1) + '. ' + t).join('\n')}\n\nReturn only JSON in exactly this shape: {"outcomes": [string]} with exactly ${titles.length} items in the same order.`;
+  try {
+    const data = await callGemini(prompt, true);
+    const items = (data && Array.isArray(data.outcomes) ? data.outcomes : []).map(x => String(x || '').trim().slice(0, 240));
+    if (items.length < titles.length) throw new Error('invalid_json');
+    state.outcomes = state.outcomes || {};
+    state.outcomes[code] = { titles, items: items.slice(0, titles.length), at: Date.now() };
+    saveState(); renderClassroom();
+    flash('Learning outcomes saved');
+  } catch (err) { flash(aiError(err)); }
+}
+async function practiceQuiz(code) {
+  const box = document.getElementById('pq_' + code);
+  if (!box) return;
+  const c = findCourse(code) || { code, title: code };
+  const prog = getCourseProg(code);
+  const plan = weekPlan(code).filter(p => p.kind === 'lecture');
+  const topic = prog.lastTopic || (plan[0] && plan[0].title) || c.title;
+  box.innerHTML = '<p class="small muted">Writing questions…</p>';
+  const prompt = `You are the lecturer for ${c.code} "${c.title}" (B.Tech. Cybersecurity, Nigerian university). Write 5 practice questions on the topic "${topic}", a mix of recall and short explanation, at university test level. Each has a model answer under 60 words. Plain English, no markdown symbols. Return only JSON in exactly this shape: {"questions": [{"q": string, "a": string}]} with 5 items.`;
+  try {
+    const data = await callGemini(prompt, true);
+    const items = (data && Array.isArray(data.questions) ? data.questions : [])
+      .map(x => ({ q: String((x && x.q) || '').trim().slice(0, 400), a: String((x && x.a) || '').trim().slice(0, 600) }))
+      .filter(x => x.q && x.a).slice(0, 5);
+    if (!items.length) throw new Error('invalid_json');
+    box.innerHTML = `<div class="practice-quiz"><div class="cls-list-title">Practice · ${esc(topic)}</div>
+      <p class="small muted">Answer each question in your head or on paper first, then open the model answer.</p>
+      ${items.map((x, i) => `<details class="practice-item"><summary>${i + 1}. ${esc(x.q)}</summary><p class="small">${esc(x.a)}</p></details>`).join('')}</div>`;
+  } catch (err) { box.innerHTML = `<p class="small muted">${esc(aiError(err))}</p>`; }
+}
+function progressCardHtml() {
+  const rows = myCourses().map(c => {
+    const prog = getCourseProg(c.code);
+    const score = getCourseScore(prog);
+    const ls = ((state.quiz || {})[c.code] || {}).lastSession;
+    const flagged = (score != null && score < 40) || !!(ls && (ls.failed || ls.skipped));
+    return { c, score, flagged, att: (prog.attDates || []).length };
+  });
+  if (!rows.length) return '';
+  rows.sort((a, b) => (b.flagged - a.flagged) || ((a.score == null ? 101 : a.score) - (b.score == null ? 101 : b.score)));
+  return `<section class="cls-list progress-card"><div class="cls-list-title">Your progress</div>${rows.map(r => `<div class="cls-row">
+    <div class="cls-main"><div class="cls-course">${esc(r.c.code)} — ${esc(r.c.title)}</div>
+    <div class="muted small">${r.score == null ? 'Score not final yet' : 'Score ' + Math.round(r.score) + ' / 100'} · ${r.att} classes attended</div></div>
+    <div class="cls-act">${r.flagged ? '<span class="badge badge-crimson">Revisit</span>' : '<span class="badge">On track</span>'}</div></div>`).join('')}</section>`;
+}
+function lecturerCardHtml() {
+  const l = state.lecturer || {};
+  if (l.name || l.email) {
+    return `<section class="cls-list lecturer-card glass"><div class="cls-list-title">Your lecturer</div>
+      <p><strong>${esc(l.name || 'Lecturer')}</strong></p>
+      ${l.hours ? `<p class="small muted">Office hours: ${esc(l.hours)}</p>` : ''}
+      <div class="cls-add">${l.email ? `<a class="btn btn-primary btn-sm" href="mailto:${esc(l.email)}">Email</a>` : ''}<button class="btn btn-ghost btn-sm" type="button" onclick="editLecturer()">Edit</button></div></section>`;
+  }
+  return `<section class="cls-list lecturer-card glass"><div class="cls-list-title">Your lecturer</div>
+    <p class="small muted">Add your lecturer so you can reach them from here.</p>
+    <div class="lec-form"><input id="lecName" class="input" type="text" placeholder="Lecturer's name" maxlength="80">
+    <input id="lecEmail" class="input" type="email" placeholder="Email" maxlength="120">
+    <input id="lecHours" class="input" type="text" placeholder="Office hours, e.g. Mon 10 to 12, Room 4" maxlength="120">
+    <button class="btn btn-primary btn-sm" type="button" onclick="saveLecturer()">Save lecturer</button></div></section>`;
+}
+function saveLecturer() {
+  const name = (document.getElementById('lecName').value || '').trim();
+  const email = (document.getElementById('lecEmail').value || '').trim();
+  const hours = (document.getElementById('lecHours').value || '').trim();
+  if (!name && !email) return flash("Add the lecturer's name or email");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return flash('That email does not look right');
+  state.lecturer = { name, email, hours };
+  saveState(); renderClassroom();
+  flash('Lecturer saved');
+}
+function editLecturer() { state.lecturer = { name: '', email: '', hours: '' }; saveState(); renderClassroom(); }
+
 function renderClassroom() {
   const root = document.getElementById('classRoot');
   if (!root) return;
@@ -3155,7 +3258,7 @@ function renderClassroom() {
   }).join('');
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
     ${liveCard}${finishedCard}${reviewCardHtml()}
-    ${hero}${habitCardHtml()}
+    ${hero}${habitCardHtml()}${progressCardHtml()}${lecturerCardHtml()}
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
     <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
 }

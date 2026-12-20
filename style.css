@@ -882,3 +882,15 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .habit-bar span { display: block; height: 100%; background: var(--crimson); border-radius: 6px; }
 .habit-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .habit-select { width: auto; margin-left: 6px; padding: 4px 8px; }
+
+/* Course outline, outcomes, practice quiz, progress, lecturer */
+.course-outline { padding: 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.course-outline p { margin: 0; }
+.cls-outcome { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; margin-top: 2px; }
+.practice-quiz { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.practice-quiz p { margin: 0; }
+.practice-item { border-top: 1px solid var(--border); padding: 8px 0; }
+.practice-item summary { cursor: pointer; line-height: 1.45; }
+.practice-item p { margin: 6px 0 0; line-height: 1.5; }
+.progress-card, .lecturer-card { margin-top: 14px; }
+.lec-form { display: flex; flex-direction: column; gap: 8px; }
