@@ -552,7 +552,12 @@ function renderAccount() {
   }
   line(cloudUser.email);
   line('Your courses and notes are saved to your account.');
-  btn('Change level and courses', () => { closeModal('settingsModal'); openGate('level'); });
+  const reg = state.reg || {};
+  line('Course registration', 'strong');
+  line('Level ' + (reg.level || '-') + ' · ' + (reg.semester === '2nd' ? 'Second' : 'First') + ' semester · ' + (reg.courses || []).length + ' courses');
+  btn('Move to next level', () => { closeModal('settingsModal'); startNextLevel(); }, 'btn btn-primary full');
+  btn('Edit my courses', () => { closeModal('settingsModal'); editRegCourses(); });
+  btn('Change level or semester', () => { closeModal('settingsModal'); openGate('level'); });
   if (cloudUser) btn('Change password', () => { closeModal('settingsModal'); openChangePassword(); });
   btn('Sign out', accountSignOut);
 }
@@ -3129,6 +3134,35 @@ function progressCardHtml() {
       '<small class="muted">' + (r.score == null ? 'Score not final yet' : 'Score ' + Math.round(r.score) + ' / 100') + ' · ' + r.att + ' classes attended</small></div>' +
       '<span class="badge' + (r.flagged ? ' badge-crimson' : '') + '">' + (r.flagged ? 'Revisit' : 'On track') + '</span></div>').join('') +
     '</section>';
+}
+
+/* Course registration: move up a level, edit this level's courses, or change level or semester. */
+function startNextLevel() {
+  const reg = state.reg || {};
+  const cur = reg.level || '100';
+  const idx = LEVELS.indexOf(cur);
+  if (idx < 0 || idx >= LEVELS.length - 1) return flash('You are on the last level (500).');
+  const unpassed = (reg.courses || []).filter(code => {
+    const c = findCourse(code);
+    if (!c || c.level !== cur) return false;
+    const sc = getCourseScore(getCourseProg(code));
+    return sc != null && sc < 40;
+  });
+  gate.sem = reg.semester || '1st';
+  gate.level = LEVELS[idx + 1];
+  gate.carry = unpassed;
+  gate.step = 'carry';
+  gateRender();
+}
+function editRegCourses() {
+  const reg = state.reg || {};
+  if (!reg.done) return openGate('level');
+  gate.sem = reg.semester || '1st';
+  gate.level = reg.level || '100';
+  gate.carry = (reg.carryovers || []).slice();
+  gate.courses = (reg.courses || []).slice();
+  gate.step = 'courses';
+  gateRender();
 }
 
 function renderClassroom() {
