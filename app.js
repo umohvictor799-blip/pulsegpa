@@ -311,11 +311,11 @@ function openGate(step) {
 function gateRender() {
   const el = document.getElementById('authGate');
   if (!el) return;
-  const map = { signin: gateSigninHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml, schedule: gateScheduleHtml };
+  const map = { signin: gateSigninHtml, regedit: gateRegEditHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml, schedule: gateScheduleHtml };
   el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
   if (gate.step === 'signin') loadGoogleSignIn();
   const first = el.querySelector('input, button');
-  if (first && gate.step !== 'level') first.focus();
+  if (first && gate.step !== 'level' && gate.step !== 'regedit') first.focus();
 }
 function gateField(id, label, type, ac, ph, keep) {
   const val = keep ? esc(gate.fields[id] || (id === 'gName' ? 'Victor Sunday Umoh' : '')) : '';
@@ -555,9 +555,7 @@ function renderAccount() {
   const reg = state.reg || {};
   line('Course registration', 'strong');
   line('Level ' + (reg.level || '-') + ' · ' + (reg.semester === '2nd' ? 'Second' : 'First') + ' semester · ' + (reg.courses || []).length + ' courses');
-  btn('Move to next level', () => { closeModal('settingsModal'); startNextLevel(); }, 'btn btn-primary full');
-  btn('Edit my courses', () => { closeModal('settingsModal'); editRegCourses(); });
-  btn('Change level or semester', () => { closeModal('settingsModal'); openGate('level'); });
+  btn('Edit course registration', () => { closeModal('settingsModal'); openRegEdit(); }, 'btn btn-primary full');
   if (cloudUser) btn('Change password', () => { closeModal('settingsModal'); openChangePassword(); });
   btn('Sign out', accountSignOut);
 }
@@ -3197,33 +3195,39 @@ function progressCardHtml() {
     '</section>';
 }
 
-/* Course registration: move up a level, edit this level's courses, or change level or semester. */
-function startNextLevel() {
+/* Edit course registration (Settings): pick the year (level) and semester you are in now, then the courses. No sign-out. */
+function openRegEdit() {
   const reg = state.reg || {};
-  const cur = reg.level || '100';
-  const idx = LEVELS.indexOf(cur);
-  if (idx < 0 || idx >= LEVELS.length - 1) return flash('You are on the last level (500).');
-  const unpassed = (reg.courses || []).filter(code => {
-    const c = findCourse(code);
-    if (!c || c.level !== cur) return false;
-    const sc = getCourseScore(getCourseProg(code));
-    return sc != null && sc < 40;
-  });
+  gate.regLevel = reg.level || '100';
   gate.sem = reg.semester || '1st';
-  gate.level = LEVELS[idx + 1];
-  gate.carry = unpassed;
-  gate.step = 'carry';
+  gate.step = 'regedit';
+  let el = document.getElementById('authGate');
+  if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
   gateRender();
 }
-function editRegCourses() {
+function gateRegEditHtml() {
   const reg = state.reg || {};
-  if (!reg.done) return openGate('level');
-  gate.sem = reg.semester || '1st';
-  gate.level = reg.level || '100';
-  gate.carry = (reg.carryovers || []).slice();
-  gate.courses = (reg.courses || []).slice();
-  gate.step = 'courses';
+  const now = reg.done ? `Currently ${reg.level} Level, ${reg.semester === '2nd' ? 'second' : 'first'} semester` : 'Not registered yet';
+  return `<p class="gate-step">Course registration</p>
+    <h2 id="gateTitle">Change your level</h2>
+    <p class="muted small">${now}. Pick the year you are in and your semester, then choose your courses. You stay signed in.</p>
+    <p class="field-label">Year</p>
+    <div class="level-grid">${LEVELS.map(l => `<button type="button" class="level-btn ${gate.regLevel === l ? 'active' : ''}" onclick="gateRegPick('level','${l}')"><strong>${l} Level</strong><small>Year ${Number(l) / 100}</small></button>`).join('')}</div>
+    <p class="field-label" style="margin-top:14px;">Semester</p>
+    <div class="level-grid"><button type="button" class="level-btn ${gate.sem === '1st' ? 'active' : ''}" onclick="gateRegPick('sem','1st')"><strong>First semester</strong><small>Start of the session</small></button><button type="button" class="level-btn ${gate.sem === '2nd' ? 'active' : ''}" onclick="gateRegPick('sem','2nd')"><strong>Second semester</strong><small>Second half of the session</small></button></div>
+    <div class="btn-row" style="margin-top:14px;">
+      <button class="btn btn-ghost" type="button" onclick="closeGate()">Cancel</button>
+      <button class="btn btn-primary" type="button" onclick="gateRegContinue()">Continue to courses</button>
+    </div>`;
+}
+function gateRegPick(kind, v) {
+  if (kind === 'level') gate.regLevel = v; else gate.sem = v;
   gateRender();
+}
+function gateRegContinue() {
+  if (!gate.regLevel) return flash('Choose your year first.');
+  if (!gate.sem) return flash('Choose your semester first.');
+  gatePickLevel(gate.regLevel);
 }
 
 function renderClassroom() {
