@@ -128,7 +128,11 @@ const defaultState = {
   coach: { history: [], lastAlertAt: 0 },
   lastBackup: 0,
   owner: '',      // email of the account this device last signed in with
-  reg: { done: false, level: '', carryovers: [], courses: [] }
+  reg: { done: false, level: '', carryovers: [], courses: [] },
+  reviews: [],        // [{ code, topic, stage, due }] topics to review again (spacing)
+  priorChecks: {},    // code|topic -> { questions, answers, feedback, at }
+  examples: {},       // code|topic -> { items, at } worked examples
+  weekGoal: 300       // study minutes per 7 days
 };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
@@ -2616,7 +2620,7 @@ function renderHome() {
 }
 
 /* ---------- Activity: what you did, day by day, with pie charts ---------- */
-const ACT_LABEL = { class: 'Class', self: 'Study room', note: 'Note', question: 'Question', test: 'Test' };
+const ACT_LABEL = { class: 'Class', self: 'Study room', note: 'Note', question: 'Question', test: 'Test', review: 'Review', check: 'Before-reading check' };
 const PIE_COLORS = ['#d7263d', '#f59e0b', '#60a5fa', '#f472b6', '#a78bfa', '#34d399', '#fb7185', '#facc15'];
 const DAILY_GOAL_MIN = 90;
 let activityDay = '';
@@ -2678,10 +2682,30 @@ function stampLabel(at) {
 async function openTopicNote(code, topic) {
   const saved = state.notes.find(n => n.code === code && n.topic === topic);
   if (saved) { closeActivity(); return openNote(saved.id); }
+  /* First time a topic is opened: a short check of what the student already knows comes first,
+     while the note is being written in the background. Skipping the check still opens the note. */
+  const key = priorKey(code, topic);
+  const needCheck = !((state.priorChecks || {})[key]);
   flash('Writing your note…');
+  const notePromise = buildNote(code, topic, 'standard');
+  notePromise.catch(() => {});
+  let check = null;
+  if (needCheck) {
+    try {
+      const qs = await priorQuestions(code, topic);
+      check = await priorCheckModal(topic, qs);
+    } catch (e) { check = null; }
+  }
   try {
-    const note = await buildNote(code, topic, 'standard');
+    const note = await notePromise;
+    if (check) {
+      state.priorChecks = state.priorChecks || {};
+      state.priorChecks[key] = { questions: check.questions, answers: check.answers, feedback: '', at: Date.now() };
+      logActivity({ type: 'check', code, topic });
+    }
     const s = saveNote(code, topic, note);
+    scheduleReview(code, topic);
+    saveState();
     closeActivity();
     openNote(s.id);
   } catch (err) { flash(aiError(err)); }
@@ -2905,6 +2929,182 @@ function clsCoursesHtml() {
   }).join('');
 }
 
+/* ---------- Study habits: spaced review, streak, weekly goal, prior check, worked examples ---------- */
+const REVIEW_GAPS = [1, 3, 7];          // days: first review after reading, then after each review
+const WEEK_GOALS = [150, 300, 450];     // minutes per 7 days
+let clsReviewList = [];
+function priorKey(code, topic) { return code + '|' + topic; }
+function scheduleReview(code, topic) {
+  state.reviews = state.reviews || [];
+  if (state.reviews.some(r => r.code === code && r.topic === topic)) return;
+  state.reviews.push({ code: code || '', topic: topic || '', stage: 0, due: Date.now() + REVIEW_GAPS[0] * 86400000 });
+}
+function dueReviews() {
+  const now = Date.now();
+  return (state.reviews || []).filter(r => r.due <= now).sort((a, b) => a.due - b.due);
+}
+function reviewCardHtml() {
+  clsReviewList = dueReviews();
+  const later = (state.reviews || []).length - clsReviewList.length;
+  if (!clsReviewList.length) {
+    return `<section class="cls-list review-card"><div class="cls-list-title">Review</div><div class="glass muted small">Nothing to review today. Each topic you read comes back here after 1, 3 and 7 days.${later ? ' ' + later + ' more coming up.' : ''}</div></section>`;
+  }
+  return `<section class="cls-list review-card"><div class="cls-list-title">Review today · ${clsReviewList.length}</div>${clsReviewList.map((r, i) => {
+    const c = findCourse(r.code) || { code: r.code, title: r.code };
+    return `<div class="cls-row review-row"><div class="cls-main"><div class="cls-course">${esc(r.topic)}</div><div class="muted small">${esc(c.code)} · review ${Math.min(r.stage + 1, REVIEW_GAPS.length)} of ${REVIEW_GAPS.length}</div></div>
+      <div class="cls-act review-act"><button class="btn btn-ghost btn-sm" type="button" onclick="reviewOpen(${i})">Notes</button><button class="btn btn-primary btn-sm" type="button" onclick="reviewDone(${i})">Done</button></div></div>`;
+  }).join('')}</section>`;
+}
+function reviewOpen(i) { const r = clsReviewList[i]; if (r) openTopicNote(r.code, r.topic); }
+function reviewDone(i) {
+  const r = clsReviewList[i];
+  if (!r) return;
+  const list = state.reviews || [];
+  const cur = list.find(x => x.code === r.code && x.topic === r.topic);
+  if (!cur) return;
+  cur.stage += 1;
+  if (cur.stage >= REVIEW_GAPS.length) state.reviews = list.filter(x => x !== cur);
+  else cur.due = Date.now() + REVIEW_GAPS[cur.stage] * 86400000;
+  logActivity({ type: 'review', code: r.code, topic: r.topic });
+  saveState(); renderClassroom();
+  flash('Review saved');
+}
+function dayKeyOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function studyStreak() {
+  const days = new Set(Object.keys(state.activity || {}).filter(k => (state.activity[k] || []).length));
+  const d = new Date(lagosDateKey() + 'T12:00:00');
+  if (!days.has(dayKeyOf(d))) d.setDate(d.getDate() - 1);   // today not studied yet: count from yesterday
+  let n = 0;
+  while (days.has(dayKeyOf(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function weekMinutes() {
+  const d = new Date(lagosDateKey() + 'T12:00:00');
+  let mins = 0;
+  for (let i = 0; i < 7; i++) {
+    (((state.activity || {})[dayKeyOf(d)]) || []).forEach(e => { if (e.type === 'class' || e.type === 'self') mins += e.mins || 0; });
+    d.setDate(d.getDate() - 1);
+  }
+  return mins;
+}
+function habitCardHtml() {
+  const streak = studyStreak();
+  const goal = WEEK_GOALS.includes(state.weekGoal) ? state.weekGoal : 300;
+  const mins = weekMinutes();
+  const pct = Math.min(100, Math.round((mins / goal) * 100));
+  return `<section class="cls-list habit-card glass">
+    <div class="habit-row"><div><span class="habit-num">${streak}</span><small class="muted">day streak</small></div>
+      <div class="habit-goal"><div class="row-between small"><span>Last 7 days</span><b>${mins} of ${goal} min</b></div><div class="habit-bar"><span style="width:${pct}%"></span></div></div></div>
+    <div class="habit-foot"><span class="muted small">${streak ? 'Study today to keep your streak.' : 'Study today to start a streak.'}</span>
+      <label class="small muted">Weekly goal <select class="input habit-select" onchange="setWeekGoal(this.value)">${WEEK_GOALS.map(g => `<option value="${g}" ${g === goal ? 'selected' : ''}>${g} min</option>`).join('')}</select></label></div>
+  </section>`;
+}
+function setWeekGoal(v) {
+  const g = Number(v);
+  if (!WEEK_GOALS.includes(g)) return;
+  state.weekGoal = g; saveState(); renderClassroom();
+}
+async function priorQuestions(code, topic) {
+  const c = findCourse(code) || { code, title: code };
+  const prompt = `You are the lecturer for ${c.code} "${c.title}" (B.Tech. Cybersecurity, Nigerian university). Before a student reads the topic "${topic}", write 3 short questions that check what they already know: one about the idea they need before this topic, and two about the core of this topic. Plain English. No markdown symbols. Return only JSON in exactly this shape: {"questions": [string, string, string]}`;
+  const data = await callGemini(prompt, true);
+  const qs = (data && Array.isArray(data.questions) ? data.questions : []).map(q => String(q || '').trim().slice(0, 240)).filter(Boolean).slice(0, 3);
+  if (qs.length < 2) throw new Error('invalid_json');
+  return qs;
+}
+/* Resolves { questions, answers } when the student taps Read notes, or null when skipped. */
+function priorCheckModal(topic, questions) {
+  return new Promise(resolve => {
+    const bd = document.createElement('div');
+    bd.className = 'modal-backdrop reg-pop-backdrop';
+    bd.innerHTML = `<div class="reg-pop prior-pop" role="dialog" aria-modal="true">
+      <h3>Before you read</h3>
+      <p class="muted small">${esc(topic)}. Answer what you can. Nothing is graded, and your answers stay with this note.</p>
+      ${questions.map((q, i) => `<label class="prior-q"><span>${i + 1}. ${esc(q)}</span><textarea id="pq${i}" rows="2" maxlength="600" class="input"></textarea></label>`).join('')}
+      <div class="pop-actions"><button class="btn btn-ghost" type="button" data-act="skip">Skip</button><button class="btn btn-primary" type="button" data-act="go">Read notes</button></div></div>`;
+    document.body.appendChild(bd);
+    bd.onclick = e => {
+      const act = e.target.closest('[data-act]');
+      if (!act) return;
+      const answers = questions.map((q, i) => { const el = document.getElementById('pq' + i); return el ? el.value.trim() : ''; });
+      bd.remove();
+      resolve(act.dataset.act === 'go' ? { questions, answers } : null);
+    };
+  });
+}
+function examplesHtml(items) {
+  return items.map((ex, i) => `<div class="practice-ex"><div class="practice-ex-title">Example ${i + 1}</div>
+    <p>${esc(ex.problem)}</p>
+    <ol class="practice-steps">${ex.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    <p class="practice-answer"><strong>Answer:</strong> ${esc(ex.answer)}</p></div>`).join('');
+}
+function practiceHtml(n) {
+  const key = priorKey(n.code, n.topic);
+  const pc = (state.priorChecks || {})[key];
+  let checkCard = '';
+  if (pc && (pc.answers || []).some(a => a)) {
+    checkCard = `<section class="glass practice-card"><h3>Your check before reading</h3>
+      ${pc.questions.map((q, i) => `<div class="practice-q"><strong>${esc(q)}</strong><p class="small">${pc.answers[i] ? esc(pc.answers[i]) : '<span class="muted">No answer</span>'}</p></div>`).join('')}
+      ${pc.feedback ? `<div class="practice-fb">${fmtAi(pc.feedback)}</div>` : `<button class="btn btn-ghost btn-sm" type="button" id="fbBtn" onclick="priorFeedback(${n.id})">Get feedback on my answers</button>`}
+    </section>`;
+  }
+  const ex = (state.examples || {})[key];
+  return `<section class="glass practice-card"><h3>Worked examples</h3>
+    <p class="muted small">Two examples solved step by step. Follow them before you try your own.</p>
+    <div id="workedOut">${ex ? examplesHtml(ex.items) : ''}</div>
+    ${ex ? '' : `<button class="btn btn-primary btn-sm" type="button" id="workedBtn" onclick="workedExamples(${n.id})">Show worked examples</button>`}
+  </section>${checkCard}`;
+}
+async function workedExamples(id) {
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return;
+  const key = priorKey(n.code, n.topic);
+  const btn = document.getElementById('workedBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Working on it…'; }
+  const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
+  const prompt = `You are the lecturer for ${c.code} "${c.title}" (B.Tech. Cybersecurity, Nigerian university). Write 2 worked examples on the topic "${n.topic}" that a student can follow step by step. If the topic involves a calculation or a procedure, solve a numerical or procedural problem. If it is conceptual, give a short realistic scenario and reason through it. Keep each step under 40 words. Plain English, no markdown symbols, no URLs. Return only JSON in exactly this shape: {"examples": [{"problem": string, "steps": [string], "answer": string}]}`;
+  try {
+    const data = await callGemini(prompt, true);
+    const items = (data && Array.isArray(data.examples) ? data.examples : []).map(ex => ({
+      problem: String((ex && ex.problem) || '').trim().slice(0, 600),
+      steps: (Array.isArray(ex && ex.steps) ? ex.steps : []).map(s => String(s || '').trim().slice(0, 300)).filter(Boolean).slice(0, 8),
+      answer: String((ex && ex.answer) || '').trim().slice(0, 400)
+    })).filter(ex => ex.problem && ex.steps.length).slice(0, 3);
+    if (!items.length) throw new Error('invalid_json');
+    state.examples = state.examples || {};
+    state.examples[key] = { items, at: Date.now() };
+    saveState();
+    const out = document.getElementById('workedOut');
+    if (out) out.innerHTML = examplesHtml(items);
+    if (btn) btn.remove();
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Show worked examples'; }
+    flash(aiError(err));
+  }
+}
+async function priorFeedback(id) {
+  const n = state.notes.find(x => x.id === id);
+  const pc = n && (state.priorChecks || {})[priorKey(n.code, n.topic)];
+  if (!n || !pc) return;
+  const btn = document.getElementById('fbBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  const c = findCourse(n.code) || { code: n.code || '', title: n.code || '' };
+  const pairs = pc.questions.map((q, i) => `Q${i + 1}: ${q}\nStudent answer: ${pc.answers[i] || '(no answer)'}`).join('\n');
+  const excerpt = String(n.body || noteToText(n) || '').slice(0, 3000);
+  const prompt = `You are the lecturer for ${c.code} "${c.title}". A student answered these questions before reading the topic "${n.topic}". The note they will read is below.\n\nNote:\n${excerpt}\n\n${pairs}\n\nFor each question, say in one or two plain sentences whether the answer is right, partly right or wrong, and give the correct idea briefly. Plain English, no markdown symbols. Under 220 words. Return only JSON in exactly this shape: {"feedback": string}`;
+  try {
+    const data = await callGemini(prompt, true);
+    const text = String((data && data.feedback) || '').trim().slice(0, 2000);
+    if (!text) throw new Error('invalid_json');
+    pc.feedback = text;
+    saveState();
+    if (btn) btn.outerHTML = `<div class="practice-fb">${fmtAi(text)}</div>`;
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Get feedback on my answers'; }
+    flash(aiError(err));
+  }
+}
+
 function renderClassroom() {
   const root = document.getElementById('classRoot');
   if (!root) return;
@@ -2954,8 +3154,8 @@ function renderClassroom() {
     }).join('')}</div>`;
   }).join('');
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
-    ${liveCard}${finishedCard}
-    ${hero}
+    ${liveCard}${finishedCard}${reviewCardHtml()}
+    ${hero}${habitCardHtml()}
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
     <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
 }
@@ -3074,6 +3274,7 @@ function openNote(id) {
     <div class="nb-bar">
       <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
     <div class="doc-wrap">${noteHtml(n)}</div>
+    ${practiceHtml(n)}
     <section class="room-qa nb-qa"><h3 class="room-qa-title">Ask about this note</h3>
       <div id="noteQaLog" class="room-qa-log">${noteQaHtml(id)}</div>
       <form class="room-qa-form" onsubmit="noteAsk(event, ${id})"><input id="noteQ" type="text" maxlength="500" placeholder="Ask a question about this note" autocomplete="off" /><button class="btn btn-primary" type="submit" id="noteSend">Ask</button></form></section>

@@ -858,3 +858,27 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 
 .set-section { margin-top: 16px; display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .set-section .label { margin-bottom: 2px; }
+
+/* Study habits: prior check, worked examples, review and streak */
+.prior-pop { max-width: 480px; }
+.prior-q { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.prior-q textarea { resize: vertical; font: inherit; }
+.practice-card { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.practice-card h3 { margin: 0; font-size: 16px; }
+.practice-ex { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.practice-ex p { margin: 0; line-height: 1.55; }
+.practice-ex-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.practice-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.practice-q { display: flex; flex-direction: column; gap: 2px; }
+.practice-q p { margin: 0; }
+.practice-fb { font-size: 14px; line-height: 1.55; }
+.review-row { align-items: center; }
+.review-act { display: flex; gap: 6px; flex-wrap: wrap; }
+.habit-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.habit-row { display: flex; gap: 14px; align-items: center; }
+.habit-num { display: block; font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.habit-goal { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.habit-bar { height: 8px; border-radius: 6px; background: var(--border); overflow: hidden; }
+.habit-bar span { display: block; height: 100%; background: var(--crimson); border-radius: 6px; }
+.habit-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.habit-select { width: auto; margin-left: 6px; padding: 4px 8px; }
