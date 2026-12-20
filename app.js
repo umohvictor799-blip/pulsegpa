@@ -1619,8 +1619,19 @@ function closeLecture() {
 /* The lecture note as it was read today, for the full-screen notes page. */
 let lecNote = null;
 
+const EXPAND_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>';
+const COPY_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const TRASH_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+function openNoteFull(id) {
+  const n = state.notes.find(x => x.id === id);
+  if (!n) return flash('That note is no longer saved.');
+  showFullNotes(noteHtml(n));
+}
 function openLectureFull() {
   if (!lecNote) return flash('The notes are not ready yet.');
+  showFullNotes(noteHtml(lecNote));
+}
+function showFullNotes(bodyHtml) {
   let el = document.getElementById('lecNotes');
   if (!el) {
     el = document.createElement('div');
@@ -1630,7 +1641,7 @@ function openLectureFull() {
   }
   el.hidden = false;
   el.innerHTML = `<button class="fs-close" type="button" aria-label="Close full screen" onclick="closeFullPage('lecNotes')"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` +
-    `<div class="test-wrap nb-page fs-notes"><div class="doc-wrap">${noteHtml(lecNote)}</div></div>`;
+    `<div class="test-wrap nb-page fs-notes"><div class="doc-wrap">${bodyHtml}</div></div>`;
   syncBackBtn();
   setTimeout(goTop, 0);
 }
@@ -3344,7 +3355,11 @@ function openNote(id) {
   const el = openFullPage('notePage');
   el.innerHTML = `<div class="test-wrap nb-page">
     <div class="nb-bar">
-      <div class="nb-bar-actions"><button class="btn btn-ghost btn-sm" type="button" onclick="copyNote(${id})">Copy</button><button class="btn btn-danger btn-sm" type="button" onclick="deleteNoteFromPage(${id})">Delete</button></div></div>
+      <div class="nb-bar-actions">
+        <button class="icon-act" type="button" aria-label="Full screen" title="Full screen" onclick="openNoteFull(${id})">${EXPAND_SVG}</button>
+        <button class="icon-act" type="button" aria-label="Copy note" title="Copy" onclick="copyNote(${id})">${COPY_SVG}</button>
+        <button class="icon-act icon-act-danger" type="button" aria-label="Delete note" title="Delete" onclick="deleteNoteFromPage(${id})">${TRASH_SVG}</button>
+      </div></div>
     <div class="doc-wrap">${noteHtml(n)}</div>
     ${practiceHtml(n)}
     ${questionsHtml(n)}
