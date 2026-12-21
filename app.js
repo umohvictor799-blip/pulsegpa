@@ -1,3 +1,42 @@
+/* Online first: the phone copy opens the live site when it can reach it, so the AI works.
+   Saved data moves across once, inside the link, and only into a live site that has no data yet. */
+(function onlineFirst() {
+  const LIVE = 'https://pulsegpa.vercel.app';
+  const LIVE_HOSTS = ['pulsegpa.vercel.app', 'pulsegpa-umohvictor799-2492.vercel.app'];
+  const host = location.hostname;
+  const hasData = raw => {
+    try {
+      const o = JSON.parse(raw) || {};
+      return ['progress', 'quiz', 'topics', 'books'].some(k => Object.keys(o[k] || {}).length) ||
+        ['notes', 'timetable'].some(k => Array.isArray(o[k]) && o[k].length);
+    } catch (e) { return false; }
+  };
+  try {
+    if (LIVE_HOSTS.includes(host)) {
+      if (location.hash.indexOf('#import=') === 0) {
+        const raw = location.hash.slice(8);
+        history.replaceState(null, '', location.pathname + location.search);
+        const existing = localStorage.getItem('pulsegpa_v2');
+        if (!existing || !hasData(existing)) {
+          const json = decodeURIComponent(escape(atob(raw)));
+          if (hasData(json)) localStorage.setItem('pulsegpa_v2', json);
+        }
+      }
+      return;
+    }
+    if (host === 'localhost' || host === '127.0.0.1') return;
+    if (!navigator.onLine) return;
+    const cur = localStorage.getItem('pulsegpa_v2');
+    const carry = cur && hasData(cur) ? cur : '';
+    const dest = LIVE + '/' + (carry ? '#import=' + btoa(unescape(encodeURIComponent(carry))) : '');
+    if (carry && dest.length > 1500000) return;
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 4000);
+    fetch(LIVE + '/', { mode: 'no-cors', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      .then(() => { clearTimeout(timer); location.replace(dest); })
+      .catch(() => { clearTimeout(timer); });
+  } catch (e) { /* stay on the phone copy */ }
+})();
 /* ============================================================
    PulseGPA — app logic
    Grades: attendance (20) + theory tests (30) + objective exam (50)
