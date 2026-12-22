@@ -1922,6 +1922,8 @@ async function resetAllData() {
   state = clone(defaultState);
   closeModal('settingsModal');
   populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); updateTimerUI();
+  // Back to the start: the sign-in page, where the student enters their details and registers courses again.
+  openGate('signin');
 }
 function closeModal(id) {
   document.getElementById(id).style.display = 'none';
