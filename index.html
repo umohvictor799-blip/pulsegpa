@@ -156,7 +156,9 @@
     <section id="tab-notebook" class="tab-panel">
       <div class="row-between" style="margin-bottom:10px;">
         <input id="noteSearch" type="text" placeholder="Search saved notes..." oninput="renderNotebook()" style="flex:1; margin-right:8px;" />
+        <button class="btn btn-ghost btn-sm scan-notes" type="button" onclick="scanNotesPick()" aria-label="Scan notes" title="Scan notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
         <button class="btn btn-primary btn-sm" onclick="openManualNoteModal()">+ Note</button>
+        <input id="scanCam" type="file" accept="image/*" capture="environment" hidden onchange="scanNotesPicked(this)">
       </div>
       <div id="notebookList" class="card-list"></div>
     </section>

@@ -970,3 +970,10 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
   .bottom-nav, nav.bottom { background: rgba(12, 12, 18, 0.98); }
 }
 html, body { overscroll-behavior-y: contain; }
+
+/* Notes tab: scan icon */
+.scan-notes { width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; margin-right: 8px; }
+.scan-notes svg { width: 20px; height: 20px; }
+.about-wrap .test-q ul, .about-wrap .test-q ol { padding-left: 20px; margin: 8px 0 0; }
+.about-wrap .test-q li { margin-bottom: 6px; }
+.about-wrap { padding-bottom: 96px; }

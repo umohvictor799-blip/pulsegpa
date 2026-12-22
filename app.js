@@ -341,7 +341,7 @@ function refreshAll() {
 }
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
-  gate.step = step;
+  gate.step = step; gate.editing = false;
   if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; gate.sem = (state.reg && state.reg.semester) || ''; }
   let el = document.getElementById('authGate');
   if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
@@ -438,8 +438,10 @@ function gateLevelHtml() {
 function gatePickSem(v) { gate.sem = v; gateRender(); }
 function gatePickLevel(l) {
   if (!gate.sem) return flash('Choose your semester first.');
-  gate.level = l; gate.carry = [];
-  if (l === '100') return gateGoCourses();
+  const keep = !!gate.editing && l === ((state.reg || {}).level);
+  gate.level = l;
+  gate.carry = keep ? (gate.carry || []) : [];
+  if (l === '100') { gate.carry = []; return gateGoCourses(); }
   gate.step = 'carry'; gateRender();
 }
 function gateCarryHtml() {
@@ -595,6 +597,7 @@ function renderAccount() {
   line('Course registration', 'strong');
   line('Level ' + (reg.level || '-') + ' · ' + (reg.semester === '2nd' ? 'Second' : 'First') + ' semester · ' + (reg.courses || []).length + ' courses');
   btn('Edit course registration', () => { closeModal('settingsModal'); openRegEdit(); }, 'btn btn-primary full');
+  btn('About PulseGPA', () => { closeModal('settingsModal'); openAbout(); }, 'btn btn-ghost full');
   if (cloudUser) btn('Change password', () => { closeModal('settingsModal'); openChangePassword(); });
   btn('Sign out', accountSignOut);
 }
@@ -2184,10 +2187,11 @@ const NOTE_DETAIL = {
 };
 function noteDetailNow() { return NOTE_DETAIL[prefsNow().noteDetail] ? prefsNow().noteDetail : 'standard'; }
 
-async function buildNote(code, topic, style) {
+async function buildNote(code, topic, style, image) {
   const course = findCourse(code);
   const label = course ? `${course.code} "${course.title}" (${course.level} Level, B.Tech. Cybersecurity, Nigerian university)` : code;
-  const prompt = `You are writing the complete study note a lecturer would give a student. Course: ${label}. Topic: "${topic}".
+  const photoLine = image ? `The student photographed their notes or a page for this topic. Read the photo carefully, use what it says as the source, and write the complete study note from it, adding whatever is needed for a full explanation.\n` : '';
+  const prompt = `${photoLine}You are writing the complete study note a lecturer would give a student. Course: ${label}. Topic: "${topic}".
 ${NOTE_STYLES[style] || NOTE_STYLES.standard}
 Requirements:
 - Cover the topic fully. Order the sections from basics to advanced, so each one builds on the last.
@@ -2200,7 +2204,7 @@ Requirements:
 ${NOTE_DETAIL[noteDetailNow()]}
 Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string, "diagram": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
 Plain English. No markdown symbols, no references, no URLs.`;
-  const data = await callGemini(prompt, true, pushFor('Your notes are ready', `${topic} (${code}) is saved in your Notebook.`, 'notifyNotes'));
+  const data = await callGemini(prompt, true, pushFor('Your notes are ready', `${topic} (${code}) is saved in your Notebook.`, 'notifyNotes'), false, image || null);
   return sanitizeNote(data, topic);
 }
 function sanitizeNote(data, topic) {
@@ -2314,6 +2318,28 @@ function copyAiDraft() {
 
 /* Notes are kept in course boxes: one box per course, with the course name in bold.
    Tap a box for that course's notes; tap a note to read it and ask about it. */
+/* Scan notes: photograph a page, choose its course and topic, and the notes are written from the photo and saved. */
+function scanNotesPick() { document.getElementById('scanCam').click(); }
+async function scanNotesPicked(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  let photo;
+  try { photo = await shrinkPhoto(file); } catch (e) { return flash('Could not read that photo. Try again.'); }
+  const first = (myCourses()[0] || {}).code || 'CYB201';
+  const code = String((await askText('Course code, for example ' + first)) || '').trim().toUpperCase();
+  if (!code) return;
+  if (!findCourse(code)) return flash(code + ' is not in the course list.');
+  const topic = String((await askText('Topic these notes are about')) || '').trim();
+  if (!topic) return;
+  flash('Reading your photo. The notes will open when they are ready.');
+  try {
+    const note = await buildNote(code, topic, 'standard', photo);
+    const n = saveNote(code, topic, note);
+    saveState(); renderNotebook();
+    openNote(n.id);
+  } catch (err) { flash(aiError(err)); }
+}
 function renderNotebook() {
   const q = (document.getElementById('noteSearch').value || '').toLowerCase();
   const list = state.notes.filter(n => [n.topic, n.title, n.body, n.code].some(v => String(v || '').toLowerCase().includes(q)));
@@ -2945,12 +2971,12 @@ function clsItem(s, live) {
 let clsDoneList = [];
 function clsOpenFinished(i) { const f = clsDoneList[i]; if (f && f.code) openTopicNote(f.code, f.topic); }
 function clsEnter(i) { const it = clsItems[i]; if (it) startSlot(it.id); }
-/* Missed classes: a timetable slot in the last 7 days that has passed with no attendance signed for that date. */
+/* Missed classes: a timetable slot from today (already ended) or yesterday, with no attendance signed for that date. */
 function dayDateStr(k) { const d = new Date(); d.setDate(d.getDate() - k); return d.toDateString(); }
 function missedDateFor(s) {
   if (!s || !s.code) return null;
   const now = lagosNow(), todayIdx = DAYS.indexOf(now.day);
-  for (let k = 0; k < 7; k++) {
+  for (let k = 0; k < 2; k++) {
     if (DAYS[(todayIdx - k + 7) % 7] !== s.day) continue;
     if (k === 0 && s.end > now.hhmm) return null;
     const ds = dayDateStr(k);
@@ -2967,16 +2993,76 @@ function missedList() {
 function makeUpClass(id, ds) {
   const s = (state.timetable || []).find(x => x.id === id);
   if (!s || !ds) return;
-  const p = getCourseProg(s.code);
-  if (!p.attDates.includes(ds)) p.attDates.push(ds);
-  quizState(s.code).sessionDue = true;
-  logActivity({ type: 'class', code: s.code, topic: 'Went back to a missed class', mins: 0 });
-  saveState();
-  flash('Back in ' + s.code + '. Missed class recorded as attended.');
-  renderClassroom(); renderTimetable();
+  if (state.timer && state.timer.running) return flash('Finish the class that is running first.');
   const topic = s.topic || nextLectureTopic(s.code);
-  if (topic) openTopicNote(s.code, topic);
+  if (!topic) return flash('No topic is planned for this class yet.');
+  state.makeUp = { id, code: s.code, topic, date: ds };
+  saveState();
+  startMakeUpNote();
 }
+/* Generates the lesson for the missed class. The class stays on the list until the student finishes or leaves. */
+let makeUpRun = 0;
+function startMakeUpNote() {
+  const m = state.makeUp;
+  if (!m) return;
+  const run = ++makeUpRun;
+  const saved = state.notes.find(n => n.code === m.code && n.topic === m.topic && Array.isArray(n.sections) && n.sections.length);
+  if (saved) return renderMakeUp(saved, null);
+  renderMakeUp(null, null);
+  buildNote(m.code, m.topic, 'standard').then(note => {
+    if (run !== makeUpRun || !state.makeUp) return;
+    const n = saveNote(m.code, m.topic, note);
+    saveState();
+    renderMakeUp(n, null);
+  }).catch(err => {
+    if (run !== makeUpRun || !state.makeUp) return;
+    renderMakeUp(null, aiError(err));
+  });
+}
+function retryMakeUp() { startMakeUpNote(); }
+function renderMakeUp(note, error) {
+  const m = state.makeUp;
+  if (!m) return;
+  const el = openLectureShell();
+  const c = findCourse(m.code) || { code: m.code, title: m.code };
+  let body;
+  if (note) body = noteHtml(note);
+  else if (error) body = `<div class="test-q"><p class="r small">${esc(error)}</p><button class="btn btn-primary full" type="button" onclick="retryMakeUp()">Tap to retry</button></div>`;
+  else body = '<div class="test-q"><strong>Generating your notes</strong><p class="muted small">This can take a few minutes. Please wait; the notes will appear here.</p></div>';
+  el.innerHTML = `<div class="test-wrap">
+    <div class="test-head"><span class="badge badge-crimson">Missed class · ${esc(m.date)}</span>
+      <h2>${esc(c.code)} · ${esc(c.title)}</h2>
+      <p class="small"><strong>Today:</strong> ${esc(m.topic)}</p></div>
+    <div class="doc-wrap">${body}</div>
+    <div class="lec-bottom"><div class="test-foot lec-foot" style="gap:8px;">
+      <button class="btn btn-ghost" type="button" onclick="finishMakeUp()">Leave class</button>
+      <button class="btn btn-primary" type="button" onclick="finishMakeUp()">Finish class</button>
+    </div></div>
+  </div>`;
+}
+/* Finishing or leaving a missed class records it as attended for its date, removes it from the list, and returns to the classroom. */
+function finishMakeUp() {
+  const m = state.makeUp;
+  if (!m) return;
+  makeUpRun++;
+  state.makeUp = null;
+  const p = getCourseProg(m.code);
+  if (!p.attDates.includes(m.date)) p.attDates.push(m.date);
+  quizState(m.code).sessionDue = true;
+  logActivity({ type: 'class', code: m.code, topic: 'Went back to a missed class: ' + m.topic, mins: 0 });
+  saveState();
+  closeFullPage('lecture');
+  switchTab('classroom');
+  renderClassroom(); renderTimetable();
+  flash('Back to class. ' + m.code + ' is recorded as attended.');
+}
+/* Closing the page any other way (the back button) also finishes the missed class. */
+const _closeFullPageBase = closeFullPage;
+closeFullPage = function (id) {
+  const r = _closeFullPageBase.apply(this, arguments);
+  if (id === 'lecture' && state.makeUp) finishMakeUp();
+  return r;
+};
 function missedCardHtml(list) {
   if (!list.length) return '';
   return `<section class="cls-list"><div class="cls-list-title">Missed classes</div>${list.map(m => {
@@ -3362,6 +3448,8 @@ function openRegEdit() {
   const reg = state.reg || {};
   gate.regLevel = reg.level || '100';
   gate.sem = reg.semester || '1st';
+  gate.carry = (reg.carryovers || []).slice();
+  gate.editing = true;
   gate.step = 'regedit';
   let el = document.getElementById('authGate');
   if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
@@ -3372,7 +3460,7 @@ function gateRegEditHtml() {
   const now = reg.done ? `Currently ${reg.level} Level, ${reg.semester === '2nd' ? 'second' : 'first'} semester` : 'Not registered yet';
   return `<p class="gate-step">Course registration</p>
     <h2 id="gateTitle">Change your level</h2>
-    <p class="muted small">${now}. Pick the year you are in and your semester, then choose your courses. You stay signed in.</p>
+    <p class="muted small">${now}. Pick your year, semester, carryovers and courses. You stay signed in.</p>
     <p class="field-label">Year</p>
     <div class="level-grid">${LEVELS.map(l => `<button type="button" class="level-btn ${gate.regLevel === l ? 'active' : ''}" onclick="gateRegPick('level','${l}')"><strong>${l} Level</strong><small>Year ${Number(l) / 100}</small></button>`).join('')}</div>
     <p class="field-label" style="margin-top:14px;">Semester</p>
@@ -3450,7 +3538,9 @@ function renderClassroom() {
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
     <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
 }
-setInterval(() => { const tab = document.getElementById('tab-classroom'); if (tab && tab.classList.contains('active')) renderClassroom(); }, 30000);
+let lastScrollAt = 0;
+window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
+setInterval(() => { if (Date.now() - lastScrollAt < 3000) return; const tab = document.getElementById('tab-classroom'); if (tab && tab.classList.contains('active')) renderClassroom(); }, 30000);
 
 /* ===================== Pages open at the top; full-screen pages ===================== */
 function goTop() {
@@ -3475,7 +3565,7 @@ function closeFullPage(id) {
   syncBackBtn();
 }
 /* Back button: shows on the full-screen pages that can be left, and closes the one on top. */
-const BACK_IDS = ['lecture', 'notePage', 'courseNotes', 'studyPick', 'notifPanel'];
+const BACK_IDS = ['lecture', 'notePage', 'courseNotes', 'studyPick', 'notifPanel', 'aboutPage'];
 function topBackPage() {
   return Array.from(document.querySelectorAll('.test-lock:not([hidden])')).filter(el => BACK_IDS.includes(el.id)).pop() || null;
 }
@@ -3519,6 +3609,66 @@ function openCourseNotes(code) {
   goTop();
 }
 /* Listen to a note as an audiobook: read in order, pause and resume, keeps going while you walk. */
+/* About PulseGPA: credits the creator first, then how to use the app, what is new, and what it is for. */
+function openAbout() {
+  const el = openFullPage('aboutPage');
+  el.innerHTML = `<div class="test-wrap about-wrap">
+    <div class="test-head"><h2>About PulseGPA</h2><p class="muted small">For Cybersecurity students at the Federal University of Technology, Ikot Abasi</p></div>
+
+    <div class="test-q"><strong>Created by</strong>
+      <p class="small">PulseGPA was created and produced by <strong>Victor Sunday Umoh</strong>, its creator and developer. Thank you for building a study tool for students of this university, and for every feature in it.</p></div>
+
+    <div class="test-q"><strong>What it is for</strong>
+      <p class="small">PulseGPA helps you run your semester in one place: your courses and carryovers, your timetable and classes, your attendance and study streak, your notes, and a lecturer you can ask questions. It also works out your GPA and CGPA from your grades.</p></div>
+
+    <div class="test-q"><strong>What it can do</strong>
+      <ul class="small">
+        <li>Keep your registered courses, carryovers and semester, and change them any time from Settings.</li>
+        <li>Plan your week in the Timetable and see today's classes in the Classroom.</li>
+        <li>Write study notes for any topic, from your course outline or from a photo of your notes.</li>
+        <li>Test you after a class with five A, B, C or D questions, marked on the spot.</li>
+        <li>Answer your questions with a strict AI lecturer that can also set you practice questions.</li>
+        <li>Track attendance and your daily study streak.</li>
+      </ul></div>
+
+    <div class="test-q"><strong>Step by step</strong>
+      <ol class="small">
+        <li><strong>Register your courses.</strong> Open Settings (the gear at the top right) and tap <em>Edit course registration</em>. Pick your year, your semester, any carryovers, then your courses. You stay signed in.</li>
+        <li><strong>Plan your timetable.</strong> On Home, tap <em>Timetable</em>, then add each class slot with its day, start time, end time and course.</li>
+        <li><strong>Go to the Classroom</strong> (bottom bar). Today's classes are listed with their topic. When a class is live, tap <em>Enter</em>.</li>
+        <li><strong>Sign attendance</strong> for each class with the <em>Sign attendance</em> button. Each signed day adds to your study streak.</li>
+        <li><strong>Prepare or read the notes.</strong> Tap <em>Prepare</em> on a class to open its notes. Your notes are also kept in the <em>Notes</em> tab, grouped by course.</li>
+        <li><strong>Missed a class?</strong> A class from today or yesterday that you did not attend shows as <em>Missed</em>. Tap <em>Go back to this class</em> to generate its notes and study them. Tap <em>Finish class</em> or <em>Leave class</em> when you are done, and it is recorded as attended and removed from the list.</li>
+        <li><strong>Take the class test.</strong> After a class ends, answer the five A, B, C or D questions. Your score, grade and the correct answers to any you missed appear straight away.</li>
+        <li><strong>Ask your lecturer.</strong> Tap the sparkle button at the bottom right to open Ask AI. Type a question, or tap the camera to snap a page and ask about it.</li>
+        <li><strong>Review your courses.</strong> The <em>Courses</em> tab shows your courses, carryovers and grades. Your current CGPA is on Home.</li>
+      </ol></div>
+
+    <div class="test-q"><strong>Finding your way</strong>
+      <ul class="small">
+        <li><strong>Bottom bar:</strong> Home, Courses, Classroom and Notes.</li>
+        <li><strong>Top right:</strong> the bell for notifications, the pulse for activity, and the gear for Settings.</li>
+        <li><strong>Back arrow:</strong> closes the page you are on, and any page opened full screen.</li>
+        <li><strong>Notes tab:</strong> search your notes, add one with <em>+ Note</em>, or scan a photo of your notes with the camera icon.</li>
+        <li><strong>Full screen:</strong> the expand icon on a note or lecture shows only the text, with a small X to leave.</li>
+      </ul></div>
+
+    <div class="test-q"><strong>New in this version</strong>
+      <ul class="small">
+        <li>Edit your year, semester, carryovers and courses from Settings, without signing out.</li>
+        <li>Missed classes from today and yesterday, with <em>Go back to this class</em>.</li>
+        <li>Sign attendance on each class, so your streak counts.</li>
+        <li>Scan notes from a photo, and snap or scan text for the AI lecturer.</li>
+        <li>Strict and relaxed lecturer modes, with <em>Move forward</em> and <em>Answer for me</em>.</li>
+        <li>Questions from the lecturer shown as a printed question sheet.</li>
+        <li>Full-screen notes and lectures, and smoother scrolling on phones.</li>
+      </ul></div>
+
+    <div class="test-foot"><button class="btn btn-primary full" type="button" onclick="closeFullPage('aboutPage')">Close</button></div>
+  </div>`;
+  syncBackBtn();
+  setTimeout(goTop, 0);
+}
 function openNote(id) {
   const n = state.notes.find(x => x.id === id);
   if (!n) return flash('That note is no longer saved.');
