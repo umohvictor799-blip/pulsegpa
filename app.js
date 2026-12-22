@@ -2193,7 +2193,9 @@ function noteDetailNow() { return NOTE_DETAIL[prefsNow().noteDetail] ? prefsNow(
 
 async function buildNote(code, topic, style, image) {
   const course = findCourse(code);
-  const label = course ? `${course.code} "${course.title}" (${course.level} Level, B.Tech. Cybersecurity, Nigerian university)` : code;
+  const label = course ? `${course.code} "${course.title}" (${course.level} Level, B.Tech. Cybersecurity, Nigerian university)` : (image ? 'not yet known' : code);
+  const codeList = (myCourses() || []).map(c => c.code).join(', ');
+  const courseLine = image && !course ? `\nAlso set "course" to the code of the course this page belongs to, chosen only from: ${codeList}. Use an empty string if none of them fits.` : '';
   const photoLine = image ? `The student photographed their notes or a page for this topic. Read the photo carefully, use what it says as the source, and write the complete study note from it, adding whatever is needed for a full explanation.\n` : '';
   const prompt = `${photoLine}You are writing the complete study note a lecturer would give a student. Course: ${label}. Topic: "${topic}".
 ${NOTE_STYLES[style] || NOTE_STYLES.standard}
@@ -2206,10 +2208,13 @@ Requirements:
 - "keyTerms": 4 important terms, each with a short meaning.
 - "reviewQuestions": 3 questions a student can answer from this note.
 ${NOTE_DETAIL[noteDetailNow()]}
+${courseLine}
 Return only JSON in exactly this shape: {"title": string, "overview": string, "sections": [{"heading": string, "explanation": string, "subtopics": [{"heading": string, "explanation": string, "keyPoints": [string], "example": string, "diagram": string}]}], "keyTerms": [{"term": string, "meaning": string}], "reviewQuestions": [string]}
 Plain English. No markdown symbols, no references, no URLs.`;
   const data = await callGemini(prompt, true, pushFor('Your notes are ready', `${topic} (${code}) is saved in your Notebook.`, 'notifyNotes'), false, image || null);
-  return sanitizeNote(data, topic);
+  const note = sanitizeNote(data, topic);
+  if (image && !course) note._course = String((data && data.course) || '').trim().toUpperCase();
+  return note;
 }
 function sanitizeNote(data, topic) {
   const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
@@ -2330,16 +2335,26 @@ async function scanNotesPicked(input) {
   if (!file) return;
   let photo;
   try { photo = await shrinkPhoto(file); } catch (e) { return flash('Could not read that photo. Try again.'); }
-  const first = (myCourses()[0] || {}).code || 'CYB201';
-  const code = String((await askText('Course code, for example ' + first)) || '').trim().toUpperCase();
-  if (!code) return;
-  if (!findCourse(code)) return flash(code + ' is not in the course list.');
-  const topic = String((await askText('Topic these notes are about')) || '').trim();
-  if (!topic) return;
-  flash('Reading your photo. The notes will open when they are ready.');
+  const ok = await showPopup('Scanned page', `<img src="${photo.preview}" alt="Scanned page" style="width:100%;border-radius:10px;margin-bottom:10px;"><p class="muted small">PulseGPA will read the page and add it to your notes.</p>`, 'Add to notes', 'Cancel');
+  if (ok !== 'ok') return;
+  flash('Reading your page. It will be added to your notes when ready.');
   try {
-    const note = await buildNote(code, topic, 'standard', photo);
-    const n = saveNote(code, topic, note);
+    const note = await buildNote('', 'the photographed page', 'standard', photo);
+    const suggested = note._course || '';
+    delete note._course;
+    let code = findCourse(suggested) ? suggested : '';
+    let name = note.title || 'Scanned notes';
+    if (!code) {
+      const nm = await askText('What would you like to name this?');
+      if (nm === null) return flash('Note not saved.');
+      name = String(nm).trim() || name;
+      const first = (myCourses()[0] || {}).code || 'CYB201';
+      const codeIn = String((await askText('What course are you naming this under? Type its code, for example ' + first)) || '').trim().toUpperCase();
+      if (!codeIn) return flash('Note not saved. Choose a course to save it under.');
+      if (!findCourse(codeIn)) return flash(codeIn + ' is not in your course list.');
+      code = codeIn;
+    }
+    const n = saveNote(code, name, note);
     saveState(); renderNotebook();
     openNote(n.id);
   } catch (err) { flash(aiError(err)); }
