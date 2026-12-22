@@ -286,7 +286,8 @@ async function startCloud(user) {
   migrateRegistration();
   if (savedPushSub()) saveSubToServer(savedPushSub());
   renderAccount();
-  if (!state.reg.done) openGate('level');
+  if (!pinUnlocked()) openGate('signin');
+  else if (!state.reg.done) openGate('level');
   else if (!(state.timetable || []).length) { closeGate(); refreshAll(); openGate('schedule'); }
   else { closeGate(); refreshAll(); }
 }
@@ -298,8 +299,10 @@ async function initCloudSync() {
   if (!cloudUser) cloudUser = loadAccount();
   dbLive = false;
   renderAccount();
+  // Every launch starts at the PIN. Then registration, if the student has not registered yet.
+  if (!pinUnlocked()) openGate('signin');
+  else if (!(state.reg && state.reg.done)) openGate('level');
   // A brand-new device with no account: show registration first (not sign-in).
-  if (!cloudUser && !(state.reg && state.reg.done)) openGate('signin');
 }
 
 const ACCOUNT_ERRORS = {
@@ -342,6 +345,7 @@ function refreshAll() {
 function closeGate() { const el = document.getElementById('authGate'); if (el) el.remove(); }
 function openGate(step) {
   gate.step = step; gate.editing = false;
+  if (step === 'signin') { gate.pin = ''; gate.msg = ''; }
   if (step === 'level') { gate.level = ''; gate.carry = []; gate.courses = []; gate.sem = (state.reg && state.reg.semester) || ''; }
   let el = document.getElementById('authGate');
   if (!el) { el = document.createElement('div'); el.id = 'authGate'; el.className = 'auth-gate'; document.body.appendChild(el); }
@@ -352,7 +356,6 @@ function gateRender() {
   if (!el) return;
   const map = { signin: gateSigninHtml, regedit: gateRegEditHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml, schedule: gateScheduleHtml };
   el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
-  if (gate.step === 'signin') loadGoogleSignIn();
   const first = el.querySelector('input, button');
   if (first && gate.step !== 'level' && gate.step !== 'regedit') first.focus();
 }
@@ -362,20 +365,40 @@ function gateField(id, label, type, ac, ph, keep) {
 }
 function gateKeep(el) { if (el.type !== 'password') gate.fields[el.id] = el.value; }
 function gateMsg(text) { const m = document.getElementById('gMsg'); if (m) m.textContent = text; }
+const APP_PIN = '1973';
+function pinUnlocked() { try { return sessionStorage.getItem('pulsegpa_unlocked') === '1'; } catch { return false; } }
 function gateSigninHtml() {
-  const acc = cloudUser || loadAccount() || {};
-  const reg = gate.fields.gReg || acc.regNo || '';
+  const n = (gate.pin || '').length;
+  const dots = [0, 1, 2, 3].map(i => `<span class="pin-dot${i < n ? ' on' : ''}"></span>`).join('');
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(k => {
+    if (k === '') return '<span></span>';
+    const fn = k === '⌫' ? 'pinBack()' : `pinPress('${k}')`;
+    return `<button class="pin-key" type="button" onclick="${fn}" aria-label="${k === '⌫' ? 'Delete' : k}">${k}</button>`;
+  }).join('');
   return `<p class="gate-brand">Pulse<span>GPA</span></p>
-    <h2 id="gateTitle">Sign in</h2>
-    <p class="muted small">Enter your registration number and password.</p>
-    <label class="field-label" for="gReg">Registration number</label>
-    <input id="gReg" type="text" autocomplete="username" placeholder="025/CYB/001" value="${esc(reg)}" oninput="gateKeep(this)" />
-    <label class="field-label" for="gPass">Password</label>
-    <input id="gPass" type="password" autocomplete="current-password" value="" oninput="gateKeep(this)" />
-    <button class="btn btn-primary full" type="button" onclick="gateSubmit()">Sign in</button>
-    <small class="muted" id="gMsg" role="status"></small>
-    <div id="gsiButton" class="gsi-slot"></div>`;
+    <h2 id="gateTitle">Enter your PIN</h2>
+    <p class="muted small" id="gMsg" role="status">${esc(gate.msg || 'Enter your 4-digit PIN to open PulseGPA.')}</p>
+    <div class="pin-dots" aria-label="${n} of 4 digits entered">${dots}</div>
+    <div class="pin-pad">${keys}</div>`;
 }
+function pinPress(d) {
+  gate.pin = gate.pin || '';
+  if (gate.pin.length >= 4) return;
+  gate.pin += d;
+  gate.msg = '';
+  if (gate.pin.length < 4) return gateRender();
+  if (gate.pin === APP_PIN) {
+    gate.pin = ''; gate.msg = '';
+    try { sessionStorage.setItem('pulsegpa_unlocked', '1'); } catch {}
+    if (state.reg && state.reg.done) { closeGate(); refreshAll(); }
+    else openGate('level');
+    return;
+  }
+  gate.pin = '';
+  gate.msg = 'Wrong PIN. Try again.';
+  gateRender();
+}
+function pinBack() { gate.pin = (gate.pin || '').slice(0, -1); gate.msg = ''; gateRender(); }
 async function gateSubmit() {
   const password = gateValue('gPass');
   const regNo = gateValue('gReg').trim();
@@ -579,27 +602,26 @@ function renderAccount() {
   box.textContent = '';
   const line = (text, cls) => { const p = document.createElement('p'); p.className = cls || 'muted small'; p.textContent = text; box.appendChild(p); };
   const btn = (text, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls || 'btn btn-ghost full'; b.textContent = text; b.onclick = fn; box.appendChild(b); };
-  if (!cloudUser) {
-    line('You are not signed in. Sign in to save your courses and notes to your account.');
-    btn('Sign in', () => { closeModal('settingsModal'); openGate('signin'); }, 'btn btn-primary full');
-    return;
-  }
-  line(cloudUser.name || 'Student', 'strong');
-  if (cloudUser.regNo) {
-    const reg = document.createElement('div'); reg.className = 'reg-card reg-card-inline';
-    reg.innerHTML = '<small>Registration number</small>';
-    const num = document.createElement('strong'); num.textContent = cloudUser.regNo; reg.appendChild(num);
-    box.appendChild(reg);
-  }
-  line(cloudUser.email);
-  line('Your courses and notes are saved to your account.');
   const reg = state.reg || {};
   line('Course registration', 'strong');
-  line('Level ' + (reg.level || '-') + ' · ' + (reg.semester === '2nd' ? 'Second' : 'First') + ' semester · ' + (reg.courses || []).length + ' courses');
-  btn('Edit course registration', () => { closeModal('settingsModal'); openRegEdit(); }, 'btn btn-primary full');
+  line('Level ' + (reg.level || '-') + ' · ' + (reg.semester === '2nd' ? 'Second' : 'First') + ' semester · ' + (reg.carryovers || []).length + ' carryover(s) · ' + (reg.courses || []).length + ' courses');
+  btn('Edit courses and carryovers', () => { closeModal('settingsModal'); openRegEdit(); }, 'btn btn-primary full');
   btn('About PulseGPA', () => { closeModal('settingsModal'); openAbout(); }, 'btn btn-ghost full');
-  if (cloudUser) btn('Change password', () => { closeModal('settingsModal'); openChangePassword(); });
-  btn('Sign out', accountSignOut);
+  line('Delete account', 'strong');
+  line('Erases your courses, timetable, notes and progress from this phone. You will need the PIN and registration again.');
+  btn('Delete account', deleteAccount, 'btn btn-ghost full danger-text');
+}
+async function deleteAccount() {
+  if (!(await askConfirm('Delete your PulseGPA account? Your courses, timetable, notes and progress on this phone will be erased. This cannot be undone.'))) return;
+  if (cloudUser && dbLive) await apiCall('state', 'DELETE').catch(() => {});
+  try { localStorage.removeItem('pulsegpa_v2'); localStorage.removeItem('pulsegpa_account'); sessionStorage.removeItem('pulsegpa_unlocked'); } catch {}
+  idbDel('state').catch(() => {});
+  clearTimeout(dbTimer); dbDirty = false;
+  cloudUser = null; dbLive = false;
+  state = clone(defaultState);
+  closeModal('settingsModal');
+  populateSelects(); updateDashboard(); renderCourses(); renderNotebook(); updateTimerUI(); renderAccount();
+  openGate('signin');
 }
 
 function idbDel(key) {

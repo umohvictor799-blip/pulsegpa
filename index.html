@@ -15,6 +15,16 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-logo">
+      <img src="icon-512.png" alt="">
+      <svg class="splash-pulse" viewBox="0 0 1499 1499" preserveAspectRatio="none">
+        <path pathLength="1" d="M207 927 L504 927 L546 856 L605 983 L679 702 L759 1089 L833 808 L891 927 L1029 766 L1283 533"/>
+      </svg>
+    </div>
+    <p class="splash-name">Pulse<span>GPA</span></p>
+  </div>
+  <script>setTimeout(function () { var s = document.getElementById('splash'); if (!s) return; s.classList.add('hide'); setTimeout(function () { s.remove(); }, 450); }, 3500);</script>
   <div class="bg-orb orb-1"></div>
   <div class="bg-orb orb-2"></div>
 
@@ -236,6 +246,7 @@
         <button class="icon-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
       <div class="modal-body">
+        <div id="accountBox" class="account-box"></div>
         <label class="field-label">Email (for GPA Coach letters)</label>
         <input id="setEmail" type="email" placeholder="you@example.com" />
 
