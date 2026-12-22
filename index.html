@@ -316,8 +316,11 @@
     </header>
     <div id="askLog" class="ask-log" aria-live="polite"></div>
     <div id="askSuggest" class="ask-suggest"></div>
+    <div id="askPhoto" class="ask-photo" hidden></div>
     <form id="askForm" class="ask-form" onsubmit="sendAskAI(event)">
       <textarea id="askInput" rows="1" placeholder="Ask your lecturer…" maxlength="2000"></textarea>
+      <button id="askCamBtn" class="btn btn-ghost ask-cam" type="button" aria-label="Snap or scan text" title="Snap or scan text" onclick="askCamPick()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+      <input id="askCam" type="file" accept="image/*" capture="environment" hidden onchange="askCamPicked(this)">
       <button id="askSend" class="btn btn-primary ask-send" type="submit" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
     </form>
   </section>

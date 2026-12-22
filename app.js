@@ -834,9 +834,9 @@ function getCap(name) {
 let sampleCap = null;
 const sampleReady = getCap('sample').then(s => { sampleCap = s || null; return sampleCap; }, () => null);
 
-async function callGemini(prompt, asJson, notify, fast) {
+async function callGemini(prompt, asJson, notify, fast, image) {
   if (testLocked() && !testMarking) throw Object.assign(new Error('locked'), { code: 'locked' });
-  const sample = sampleCap || await sampleReady;
+  const sample = image ? null : (sampleCap || await sampleReady);
   if (sample) {
     const r = asJson ? await sample.json(prompt) : await sample(prompt);
     if (asJson) return r;
@@ -844,13 +844,13 @@ async function callGemini(prompt, asJson, notify, fast) {
     if (!text) throw new Error('empty');
     return text;
   }
-  return serverAi(prompt, asJson, notify, fast);
+  return serverAi(prompt, asJson, notify, fast, image);
 }
 /* Asks the server for an answer. A timeout, a network drop or a bad-format reply gets one more try
    after a short pause. A busy-service reply is not retried at once, so the user is not kept waiting. */
-async function serverAi(prompt, asJson, notify, fast) {
+async function serverAi(prompt, asJson, notify, fast, image) {
   if (!/^https?:$/.test(location.protocol)) throw new Error('nokey');
-  const body = JSON.stringify({ prompt, json: !!asJson, notify: notify || null, fast: !!fast });
+  const body = JSON.stringify({ prompt, json: !!asJson, notify: notify || null, fast: !!fast, image: image || null });
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     let res;
@@ -918,7 +918,7 @@ function updateDashboard() {
   const { cgpa, totalUnits, totalHours } = calcCgpa();
   document.getElementById('dashCgpa').textContent = cgpa.toFixed(2);
   document.getElementById('dashUnits').textContent = totalUnits;
-  document.getElementById('dashStreak').textContent = state.streak + 'd';
+  document.getElementById('dashStreak').textContent = studyStreak() + 'd';
   document.getElementById('dashHours').textContent = totalHours + 'h';
   document.getElementById('dashClass').textContent = getDegreeClass(cgpa, totalUnits);
   document.getElementById('dashWeek').textContent = state.activeWeek;
@@ -1134,12 +1134,20 @@ function checkInAttendance(code) {
   if (p.attDates.includes(today)) return flash('Already checked in today');
   p.attDates.push(today);
   quizState(code).sessionDue = true;
-  if (state.lastCheckIn !== today) { state.streak += 1; state.lastCheckIn = today; }
+  logActivity({ type: 'class', code, topic: 'Attendance signed', mins: 0 });
   saveState();
   renderCourseModal(code);
   updateDashboard();
 }
 
+function signedToday(code) { return !!code && getCourseProg(code).attDates.includes(new Date().toDateString()); }
+function signAttendance(code) {
+  if (!code) return;
+  if (signedToday(code)) return flash('Attendance is already signed for ' + code + ' today');
+  checkInAttendance(code);
+  flash('Attendance signed for ' + code + '. Your streak counts today.');
+  renderClassroom(); renderTimetable();
+}
 function toggleWeekDone(code, w) {
   const p = getCourseProg(code);
   const idx = p.doneWeeks.indexOf(w);
@@ -1482,6 +1490,10 @@ function renderTimetable() {
       </div>
       <div class="course-title" style="margin-top:6px;">${esc(c.code)} — ${esc(c.title)}</div>
       <div class="muted small">${esc(topic)}</div>
+      ${s.day === lagosNow().day ? (signedToday(s.code) ? '<div class="muted small" style="margin-top:10px;">Attendance signed for today</div>' : `<button class="btn btn-ghost btn-sm full" style="margin-top:10px;" onclick="signAttendance('${esc(s.code)}')">Sign attendance</button>`) : ''}
+      ${missedDateFor(s) && !(liveNow && liveNow.id === s.id)
+        ? `<div class="row-between" style="margin-top:10px;"><span class="badge badge-crimson">Missed</span></div><button class="btn btn-primary btn-sm full" style="margin-top:8px;" onclick="makeUpClass(${s.id}, '${missedDateFor(s)}')">Go back to this class</button>`
+        : ''}
       ${liveNow && liveNow.id === s.id
         ? `<button class="btn btn-primary btn-sm full" style="margin-top:10px;" onclick="startSlot(${s.id})">Join class</button>`
         : `<div class="muted small" style="margin-top:10px;">No class available at the moment. Starts at ${s.start}.</div>`}
@@ -2357,23 +2369,31 @@ function liveSlot() {
 
 /* ---------- Pulse GPA AI: a lecturer you can ask at any time (no class needed) ---------- */
 const ASK_MAX = 40;
-const ASK_PERSONA = 'You are PulseGPA AI, the strict lecturer of a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach properly: start from first principles, define terms, give concrete examples, and correct every wrong statement plainly. Do not flatter, do not praise effort, and do not use pet names, titles, emojis or closing pleasantries. If the student is vague or wrong, say so and make them restate it. Give as much detail as the question needs and no more. End a teaching answer with one pointed question the student must answer next. Do not claim to see the student\'s notes, results or files.';
+const ASK_PERSONA = 'You are PulseGPA AI, the strict lecturer of a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach properly: start from first principles, define terms, give concrete examples, and correct every wrong statement plainly. Do not flatter, do not praise effort, and do not use pet names, titles, emojis or closing pleasantries. If the student is vague or wrong, say so and make them restate it. Give as much detail as the question needs and no more. End a teaching answer with one pointed question the student must answer next. Do not claim to see the student\'s notes, results or files. ' +
+  'Commands the student may type. "strict": switch to strict examiner mode until told otherwise; in strict mode give no hints, mark each answer right or wrong with the reason, and give a mark out of 10. "relax": leave strict mode and teach normally. "move forward": teach the next point after the last one you taught in this conversation, from first principles. "answer the question for me": give the full model answer to the last question you asked, step by step, then ask one question that checks the student understood it. ' +
+  'When you give the student questions to answer or a problem to solve, put them between the lines [[PAPER]] and [[/PAPER]]: one question per line starting with Q1, Q2 and so on, and each option on its own line starting with A, B, C or D. Use that block only for questions. Write everything else as plain text with no markdown symbols.';
 let askBusy = false;
+let askPhoto = null; // a photo waiting to be sent: { mime, data, preview }
 function askHistory() { return Array.isArray(state.askChat) ? state.askChat : []; }
 function openAskAI() {
   document.getElementById('askAI').hidden = false;
-  renderAskLog(); renderAskSuggest();
+  renderAskLog(); renderAskSuggest(); renderAskPhoto();
   setTimeout(() => document.getElementById('askInput').focus(), 150);
 }
 function closeAskAI() { document.getElementById('askAI').hidden = true; }
 function renderAskSuggest() {
   const box = document.getElementById('askSuggest');
-  if (askHistory().length) { box.innerHTML = ''; return; }
+  const cmds = ['Strict', 'Relax', 'Move forward', 'Answer for me'];
   const qs = ['What should I study first today?', 'Explain the main idea of my next lecture', 'Give me three quick practice questions'];
-  box.innerHTML = qs.map(q => '<button class="chip" type="button">' + esc(q) + '</button>').join('');
+  const list = askHistory().length ? cmds : qs.concat(cmds);
+  box.innerHTML = list.map(q => '<button class="chip" type="button">' + esc(q) + '</button>').join('');
 }
 /* Turns the model's text into safe HTML: bold and italics become real formatting, no stray asterisks or hashes. */
 function fmtAi(text) {
+  const parts = String(text || '').split(/\[\[PAPER\]\]([\s\S]*?)\[\[\/PAPER\]\]/);
+  return parts.map((p, i) => (i % 2 ? paperHtml(p) : fmtPlain(p))).join('');
+}
+function fmtPlain(text) {
   let s = esc(String(text || ''));
   s = s.replace(/^#{1,6}\s*(.+)$/gm, '<strong>$1</strong>');
   s = s.replace(/^\s*[*-]\s+/gm, '• ');
@@ -2382,6 +2402,16 @@ function fmtAi(text) {
   s = s.replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,:;!?]|$)/g, '$1<em>$2</em>');
   s = s.replace(/\*/g, '');
   return s.replace(/\n/g, '<br>');
+}
+/* Questions from the AI are set out like a printed question paper, so each one is easy to read. */
+function paperHtml(body) {
+  const rows = String(body).split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const e = esc(l);
+    if (/^Q\d+[.)]?\s/i.test(l)) return '<p class="paper-q">' + e.replace(/^(Q\d+[.)]?)/i, '<strong>$1</strong>') + '</p>';
+    if (/^[A-D][.)]\s/.test(l)) return '<p class="paper-opt">' + e + '</p>';
+    return '<p class="paper-text">' + e + '</p>';
+  }).join('');
+  return '<div class="paper">' + rows + '</div>';
 }
 function renderAskLog() {
   const log = document.getElementById('askLog');
@@ -2398,26 +2428,78 @@ function renderAskLog() {
 }
 function sendAskAI(e) {
   e.preventDefault();
+  if (askBusy) return flash('Wait for the reply first');
   const input = document.getElementById('askInput');
   const q = input.value.trim();
-  if (!q) return;
+  if (!q && !askPhoto) return;
+  const photo = askPhoto ? { mime: askPhoto.mime, data: askPhoto.data } : null;
+  askPhoto = null; renderAskPhoto();
   input.value = '';
-  askSend(q);
+  askSend(q, photo);
 }
-async function askSend(q) {
+function askCamPick() { document.getElementById('askCam').click(); }
+/* Makes a phone photo small enough to send: longest side 1280px, JPEG. */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const sc = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * sc));
+        cv.height = Math.max(1, Math.round(img.height * sc));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        const full = cv.toDataURL('image/jpeg', 0.85);
+        URL.revokeObjectURL(url);
+        resolve({ mime: 'image/jpeg', data: full.split(',')[1], preview: cv.toDataURL('image/jpeg', 0.4) });
+      } catch (e) { reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('photo')); };
+    img.src = url;
+  });
+}
+async function askCamPicked(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  try { askPhoto = await shrinkPhoto(file); renderAskPhoto(); }
+  catch (e) { flash('Could not read that photo. Try again.'); }
+}
+function renderAskPhoto() {
+  const box = document.getElementById('askPhoto');
+  if (!box) return;
+  if (!askPhoto) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<img src="' + askPhoto.preview + '" alt="Photo to read">' +
+    '<span class="muted small">Photo ready. Type a question about it, or send it to turn it into notes.</span>' +
+    '<button class="icon-btn" type="button" aria-label="Remove photo" onclick="askPhotoClear()">&times;</button>';
+}
+function askPhotoClear() { askPhoto = null; renderAskPhoto(); }
+async function askSend(q, photo) {
   if (askBusy) return;
+  q = String(q || '').trim();
+  const cmd = q.toLowerCase().replace(/[.!?]+$/, '');
+  if (cmd === 'strict') state.askMode = 'strict';
+  else if (cmd === 'relax') state.askMode = 'normal';
   askBusy = true;
   const send = document.getElementById('askSend');
   send.disabled = true;
-  state.askChat = askHistory().concat([{ role: 'user', text: q }]).slice(-ASK_MAX);
+  const shown = (q || (photo ? 'Turn this photo into notes' : '')) + (photo && q ? ' (photo attached)' : '');
+  state.askChat = askHistory().concat([{ role: 'user', text: shown }]).slice(-ASK_MAX);
   renderAskLog(); renderAskSuggest();
   const log = document.getElementById('askLog');
   const wait = document.createElement('div'); wait.className = 'ask-msg ai muted'; wait.textContent = 'Pulse GPA AI is typing…'; log.appendChild(wait); log.scrollTop = log.scrollHeight;
   const courses = myCourses().map(c => c.code + ' ' + c.title).join('; ') || 'no courses yet';
   const convo = askHistory().filter(m => m.role !== 'err').slice(-10).map(m => (m.role === 'user' ? 'Student: ' : 'Pulse GPA AI: ') + m.text).join('\n');
-  const prompt = ASK_PERSONA + '\nThe student is taking: ' + courses + '.\n\nConversation so far:\n' + convo + '\n\n' + askGreeting(!askHistory().some(m => m.role === 'ai')) + ' Reply to the student\'s last message.';
+  const mode = state.askMode === 'strict' ? 'strict' : 'normal';
+  const task = photo
+    ? (q ? 'The student attached a photo. Read the text in it, then answer this question from it: "' + q + '".'
+         : 'The student attached a photo. Read the text in it and turn it into clear study notes: a title, a short explanation of each idea, the key terms, and one pointed question for the student at the end.')
+    : 'Reply to the student\'s last message.';
+  const prompt = ASK_PERSONA + '\nCurrent mode: ' + mode + '.\nThe student is taking: ' + courses + '.\n\nConversation so far:\n' + convo + '\n\n' + askGreeting(!askHistory().some(m => m.role === 'ai')) + ' ' + task;
   let reply;
-  try { reply = await callGemini(prompt, false, null, true); state.askChat = askHistory().concat([{ role: 'ai', text: reply }]).slice(-ASK_MAX); }
+  try { reply = await callGemini(prompt, false, null, true, photo || null); state.askChat = askHistory().concat([{ role: 'ai', text: reply }]).slice(-ASK_MAX); }
   catch (err) { state.askChat = askHistory().concat([{ role: 'err', text: aiError(err) }]).slice(-ASK_MAX); }
   saveState();
   askBusy = false; send.disabled = false;
@@ -2754,7 +2836,7 @@ function renderActivity() {
 const _saveNote = saveNote;
 saveNote = function (code, topic, note) { logActivity({ type: 'note', code: code || '', topic: topic || '' }); return _saveNote(code, topic, note); };
 const _askSend = askSend;
-askSend = function (q) { logActivity({ type: 'question', code: '', topic: String(q || '').slice(0, 120) }); return _askSend(q); };
+askSend = function (q, photo) { logActivity({ type: 'question', code: '', topic: (photo ? 'Photo: ' : '') + String(q || '').slice(0, 120) }); return _askSend(q, photo); };
 const _roomAsk = roomAsk;
 roomAsk = function (e) { logActivity({ type: 'question', code: (state.timer && state.timer.code) || '', topic: 'In study room: ' + ((state.timer && state.timer.topic) || '') }); return _roomAsk(e); };
 const _submitSessionTest = submitSessionTest;
@@ -2863,6 +2945,47 @@ function clsItem(s, live) {
 let clsDoneList = [];
 function clsOpenFinished(i) { const f = clsDoneList[i]; if (f && f.code) openTopicNote(f.code, f.topic); }
 function clsEnter(i) { const it = clsItems[i]; if (it) startSlot(it.id); }
+/* Missed classes: a timetable slot in the last 7 days that has passed with no attendance signed for that date. */
+function dayDateStr(k) { const d = new Date(); d.setDate(d.getDate() - k); return d.toDateString(); }
+function missedDateFor(s) {
+  if (!s || !s.code) return null;
+  const now = lagosNow(), todayIdx = DAYS.indexOf(now.day);
+  for (let k = 0; k < 7; k++) {
+    if (DAYS[(todayIdx - k + 7) % 7] !== s.day) continue;
+    if (k === 0 && s.end > now.hhmm) return null;
+    const ds = dayDateStr(k);
+    return getCourseProg(s.code).attDates.includes(ds) ? null : ds;
+  }
+  return null;
+}
+function missedList() {
+  const out = [];
+  (state.timetable || []).forEach(s => { const ds = missedDateFor(s); if (ds) out.push({ slot: s, date: ds }); });
+  return out;
+}
+/* Going back to a missed class: records it as attended for that date and opens its lesson to study. */
+function makeUpClass(id, ds) {
+  const s = (state.timetable || []).find(x => x.id === id);
+  if (!s || !ds) return;
+  const p = getCourseProg(s.code);
+  if (!p.attDates.includes(ds)) p.attDates.push(ds);
+  quizState(s.code).sessionDue = true;
+  logActivity({ type: 'class', code: s.code, topic: 'Went back to a missed class', mins: 0 });
+  saveState();
+  flash('Back in ' + s.code + '. Missed class recorded as attended.');
+  renderClassroom(); renderTimetable();
+  const topic = s.topic || nextLectureTopic(s.code);
+  if (topic) openTopicNote(s.code, topic);
+}
+function missedCardHtml(list) {
+  if (!list.length) return '';
+  return `<section class="cls-list"><div class="cls-list-title">Missed classes</div>${list.map(m => {
+    const c = findCourse(m.slot.code) || { code: m.slot.code, title: m.slot.code };
+    return `<div class="cls-row"><div class="cls-time"><strong>${esc(m.slot.start)}</strong><small>${esc(m.slot.day)}</small></div>
+      <div class="cls-main"><div class="cls-course">${esc(c.code)} — ${esc(c.title)}</div><div class="muted small">You did not attend this class.</div><span class="badge badge-crimson">Missed</span></div>
+      <div class="cls-act"><button class="btn btn-primary btn-sm" type="button" onclick="makeUpClass(${m.slot.id}, '${m.date}')">Go back to this class</button></div></div>`;
+  }).join('')}</section>`;
+}
 function clsPrepare(i) {
   const it = clsItems[i];
   if (!it || !it.topic) return flash('No topic is planned for this class yet.');
@@ -3280,10 +3403,11 @@ function renderClassroom() {
   clsItems = [];
   const running = !!(state.timer && state.timer.running);
   const liveTitle = running ? ((findCourse(state.timer.code) || {}).title || state.timer.code || 'Study session') : '';
-  const liveCard = running ? `<div class="cls-hero glass cls-live"><span class="cls-kicker">Class in progress</span><h3>${esc(state.timer.code || 'Study session')}${liveTitle && state.timer.code ? ' — ' + esc(liveTitle) : ''}</h3><p class="small"><strong>Today:</strong> ${esc(state.timer.topic || '')}</p><div class="cls-actions"><button class="btn btn-primary" type="button" onclick="goBackToClass()">Back to class</button><button class="btn btn-danger" type="button" onclick="endLecture()">End class</button></div></div>` : '';
+  const liveCard = running ? `<div class="cls-hero glass cls-live"><span class="cls-kicker">Class in progress</span><h3>${esc(state.timer.code || 'Study session')}${liveTitle && state.timer.code ? ' — ' + esc(liveTitle) : ''}</h3><p class="small"><strong>Today:</strong> ${esc(state.timer.topic || '')}</p><div class="cls-actions"><button class="btn btn-primary" type="button" onclick="goBackToClass()">Back to class</button>${state.timer.code && !signedToday(state.timer.code) ? `<button class="btn btn-ghost" type="button" onclick="signAttendance('${esc(state.timer.code)}')">Sign attendance</button>` : ''}<button class="btn btn-danger" type="button" onclick="endLecture()">End class</button></div></div>` : '';
   const today = new Date().toDateString();
   clsDoneList = (state.finished || []).filter(f => new Date(f.endedAt).toDateString() === today);
   const finishedCard = clsDoneList.length ? `<section class="cls-list"><div class="cls-list-title">Finished today</div>${clsDoneList.map((f, i) => `<div class="cls-row"><div class="cls-time"><strong>${new Date(f.endedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</strong><small>${f.mins} min</small></div><div class="cls-main"><div class="cls-course">${esc(f.code || 'Study session')}${f.code ? ' — ' + esc(f.title) : ''}</div><div class="muted small">${esc(f.topic || '')}</div><span class="badge">Finished</span></div><div class="cls-act">${f.code ? `<button class="btn btn-ghost btn-sm" type="button" onclick="clsOpenFinished(${i})">Notes</button>` : ''}</div></div>`).join('')}</section>` : '';
+  const missed = missedList();
   let hero;
   if (!next) {
     hero = '<div class="cls-hero glass"><span class="cls-kicker">Nothing today</span><h3>No class available at the moment</h3><p class="muted small">Your timetable shows here when a class is coming up.</p></div>';
@@ -3297,6 +3421,7 @@ function renderClassroom() {
       <p class="muted small">${live ? 'The class has started. Enter when you are ready.' : 'Prepare the topic before the class starts.'}</p>
       <div class="cls-actions">
         ${live ? `<button class="btn btn-primary" type="button" onclick="clsEnter(${i})">Enter class</button>` : ''}
+        ${signedToday(next.code) ? '<span class="badge badge-green">Attendance signed</span>' : `<button class="btn btn-ghost" type="button" onclick="signAttendance('${esc(next.code)}')">Sign attendance</button>`}
         <button class="btn ${live ? 'btn-ghost' : 'btn-primary'}" type="button" onclick="clsPrepare(${i})">Prepare notes</button>
       </div></div>`;
   }
@@ -3308,9 +3433,11 @@ function renderClassroom() {
       const isLive = !!(live && live.id === s.id);
       const ended = d === now.day && s.end <= now.hhmm;
       const i = clsItem(s, isLive);
-      const badge = isLive ? '<span class="badge badge-crimson">Live now</span>' : ended ? '<span class="badge">Ended</span>' : '<span class="badge">Upcoming</span>';
+      const miss = isLive ? null : missedDateFor(s);
+      const badge = isLive ? '<span class="badge badge-crimson">Live now</span>' : miss ? '<span class="badge badge-crimson">Missed</span>' : ended ? '<span class="badge">Ended</span>' : '<span class="badge">Upcoming</span>';
       const act = isLive
         ? `<button class="btn btn-primary btn-sm" type="button" onclick="clsEnter(${i})">Enter</button>`
+        : miss ? `<button class="btn btn-primary btn-sm" type="button" onclick="makeUpClass(${s.id}, '${miss}')">Go back</button>`
         : `<button class="btn btn-ghost btn-sm" type="button" onclick="clsPrepare(${i})">Prepare</button>`;
       return `<div class="cls-row"><div class="cls-time"><strong>${esc(s.start)}</strong><small>${esc(s.end)}</small></div>
         <div class="cls-main"><div class="cls-course">${esc(c.code)} — ${esc(c.title)}</div><div class="muted small">${esc(clsItems[i].topic)}</div>${badge}</div>
@@ -3318,7 +3445,7 @@ function renderClassroom() {
     }).join('')}</div>`;
   }).join('');
   root.innerHTML = `<header class="cls-head"><h2>Classroom</h2><p class="muted small">Your class activities for the week.</p></header>
-    ${liveCard}${finishedCard}${reviewCardHtml()}
+    ${liveCard}${missedCardHtml(missed)}${finishedCard}${reviewCardHtml()}
     ${hero}${habitCardHtml()}${progressCardHtml()}
     <section class="cls-list"><div class="cls-list-title">Class activities</div>${days || '<div class="glass muted">No classes on your timetable yet. Add them in Timetable.</div>'}</section>
     <section class="cls-list cls-foot-list"><div class="cls-list-title">Your courses</div>${clsCoursesHtml()}</section>`;
@@ -3514,7 +3641,7 @@ function syncAskBubble() {
   const want = askBubbleAllowed();
   if (b.hidden === want) b.hidden = !want;
 }
-setInterval(syncAskBubble, 300);
+setInterval(syncAskBubble, 1000);
 
 /* Pages that open from a tap also start at the top. */
 ['openActivity', 'openNotifs', 'openStudyPicker', 'openAskAI'].forEach(name => {

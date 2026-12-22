@@ -947,3 +947,26 @@ body.has-back .test-lock > .test-wrap > :first-child { margin-left: 44px; }
 .icon-act { width: 40px; height: 40px; min-width: 40px; padding: 0; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); display: grid; place-items: center; cursor: pointer; }
 .icon-act:active { background: rgba(255,255,255,.08); }
 .icon-act-danger { color: #f07b8a; border-color: rgba(215,38,61,.45); }
+
+/* AI camera and printed question paper */
+.ask-cam { width: 46px; height: 46px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.ask-cam svg { width: 22px; height: 22px; }
+.ask-photo { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-strong); }
+.ask-photo[hidden] { display: none; }
+.ask-photo img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; }
+.ask-photo span { flex: 1; min-width: 0; }
+.paper { align-self: stretch; margin: 6px 0; padding: 16px 18px; background: #fbfaf5; color: #1d1d1b; border: 1px solid #d9d4c4; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,0.12); font-family: Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.paper p { margin: 0 0 8px; }
+.paper-q { margin-top: 12px !important; font-weight: 600; }
+.paper-opt { margin-left: 18px !important; padding: 4px 8px; border: 1px solid #cfc9b6; border-radius: 3px; background: #fffef9; }
+.paper-text { color: #33332f; }
+
+/* Smoother scrolling on phones: blur behind cards and bars is the main cause of lag while scrolling,
+   so on phone widths the same surfaces are drawn solid instead. */
+@media (max-width: 900px) {
+  *, *::before, *::after { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  .glass { background: rgba(18, 18, 28, 0.94); }
+  .topbar, .app-header, header.top { background: rgba(10, 10, 15, 0.97); }
+  .bottom-nav, nav.bottom { background: rgba(12, 12, 18, 0.98); }
+}
+html, body { overscroll-behavior-y: contain; }

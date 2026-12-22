@@ -7,10 +7,18 @@ const FAST_MODELS = [
   { name: 'gemini-flash-lite-latest', timeoutMs: 18000 },
   { name: 'gemini-flash-latest', timeoutMs: 25000 }
 ];
+// Notes try the lighter, quicker model first so the student is not kept waiting; the stronger model takes over if it fails.
 const NOTE_MODELS = [
+  { name: 'gemini-flash-lite-latest', timeoutMs: 28000 },
+  { name: 'gemini-flash-latest', timeoutMs: 25000 }
+];
+// Photos (snap or scan) need the stronger reader first.
+const PHOTO_MODELS = [
   { name: 'gemini-flash-latest', timeoutMs: 40000 },
   { name: 'gemini-flash-lite-latest', timeoutMs: 14000 }
 ];
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const PHOTO_MAX_CHARS = 3000000;
 const webpush = require('web-push');
 // Push services PulseGPA may send alerts to (a device's own subscription only).
 const PUSH_HOSTS = [
@@ -46,9 +54,10 @@ async function postModel(model, body, key, timeoutMs) {
   });
 }
 
-async function callModel(model, prompt, key, timeoutMs, maxTokens) {
+async function callModel(model, prompt, key, timeoutMs, maxTokens, image) {
   // thinkingBudget 0 skips the hidden reasoning step, which is the main source of delay.
-  const base = { contents: [{ parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4 } };
+  const parts = image ? [{ inline_data: { mime_type: image.mime, data: image.data } }, { text: prompt }] : [{ text: prompt }];
+  const base = { contents: [{ parts }], generationConfig: { maxOutputTokens: maxTokens, temperature: 0.4 } };
   let r = await postModel(model, Object.assign({}, base, { generationConfig: Object.assign({}, base.generationConfig, { thinkingConfig: { thinkingBudget: 0 } }) }), key, timeoutMs);
   if (r.status === 400) {
     // Some models reject thinkingConfig; retry once without it.
@@ -92,7 +101,7 @@ async function callCerebras(prompt, maxTokens, timeoutMs) {
 // So every attempt is capped by what is left of one budget, and a slow provider hands over to the next.
 const BUDGET_MS = 52000;
 const MIN_ATTEMPT_MS = 4000;
-async function getText(prompt, json, fast, budgetMs = BUDGET_MS) {
+async function getText(prompt, json, fast, budgetMs = BUDGET_MS, image) {
   const deadline = Date.now() + budgetMs;
   const full = json ? prompt + '\n\nReturn only valid JSON. No commentary, no code fences.' : prompt;
   const maxTokens = (fast && !json) ? 4096 : 8000;
@@ -103,15 +112,15 @@ async function getText(prompt, json, fast, budgetMs = BUDGET_MS) {
     try { return await run(ms); }
     catch (e) { lastError = e; console.log(name + ' attempt failed:', e && e.message); return null; }
   };
-  if (process.env.CEREBRAS_API_KEY) {
+  if (process.env.CEREBRAS_API_KEY && !image) {
     const t = await attempt('cerebras', ms => callCerebras(full, maxTokens, ms), 20000);
     if (t) return t;
   }
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw lastError || new Error('No AI key is set on the server');
-  const list = (fast && !json) ? FAST_MODELS : NOTE_MODELS;
+  const list = image ? PHOTO_MODELS : (fast && !json) ? FAST_MODELS : NOTE_MODELS;
   for (const m of list) {
-    const t = await attempt(m.name, ms => callModel(m.name, full, key, ms, maxTokens), m.timeoutMs);
+    const t = await attempt(m.name, ms => callModel(m.name, full, key, ms, maxTokens, image), m.timeoutMs);
     if (t) return t;
   }
   throw lastError || new Error('out of time');
@@ -145,12 +154,21 @@ module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   const origin = req.headers.origin || '';
   if (origin && !ORIGINS.includes(origin)) return res.status(403).json({ error: 'origin' });
-  const { prompt, json, notify, fast } = req.body || {};
+  const { prompt, json, notify, fast, image } = req.body || {};
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000) {
     return res.status(400).json({ error: 'prompt' });
   }
+  let photo = null;
+  if (image) {
+    if (!image || typeof image !== 'object' || !PHOTO_TYPES.includes(image.mime) ||
+        typeof image.data !== 'string' || !image.data || image.data.length > PHOTO_MAX_CHARS ||
+        !/^[A-Za-z0-9+/=]+$/.test(image.data)) {
+      return res.status(400).json({ error: 'image', detail: 'Send a JPEG, PNG or WebP photo under the size limit.' });
+    }
+    photo = { mime: image.mime, data: image.data };
+  }
   try {
-    const text = await getText(prompt, !!json, !!fast);
+    const text = await getText(prompt, !!json, !!fast, undefined, photo);
     let out;
     if (json) {
       try { out = { json: parseJsonReply(text) }; }
