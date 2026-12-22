@@ -875,8 +875,8 @@ async function serverAi(prompt, asJson, notify, fast, image) {
     try { serverCode = (await res.json()).error || ''; } catch (e) { /* no body */ }
     const code = res.status === 429 ? 'rate_limited' : res.status === 504 || serverCode === 'timeout' ? 'timeout' : serverCode === 'invalid_json' ? 'invalid_json' : 'upstream';
     lastErr = Object.assign(new Error('http ' + res.status), { code });
-    if (code === 'rate_limited') break;
-    await new Promise(r => setTimeout(r, 1500));
+    // A rate limit clears within about a minute: wait a little longer before the one retry.
+    await new Promise(r => setTimeout(r, code === 'rate_limited' ? 7000 : 1500));
   }
   throw lastErr || new Error('nokey');
 }
@@ -1872,11 +1872,13 @@ function copyCoachLetter() {
 
 /* ---------- settings, backup, reset ---------- */
 function prefsNow() {
-  return Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard', textSize: 'normal' }, state.prefs || {});
+  const out = Object.assign({ notifyNotes: true, notifyMarks: true, notifyClass: true, answerLength: 'normal', noteDetail: 'standard', textSize: 'medium' }, state.prefs || {});
+  if (out.textSize === 'normal' || !['small', 'medium', 'large'].includes(out.textSize)) out.textSize = 'medium';
+  return out;
 }
 function applyPrefs() {
   const P = prefsNow();
-  document.documentElement.classList.toggle('large-text', P.textSize === 'large');
+  document.documentElement.dataset.textSize = P.textSize;
 }
 function openSettings() {
   const P = prefsNow();
@@ -1905,7 +1907,7 @@ function saveSettings() {
     notifyNotes: document.getElementById('setNotifyNotes').checked,
     notifyMarks: document.getElementById('setNotifyMarks').checked,
     notifyClass: document.getElementById('setNotifyClass').checked,
-    textSize: document.getElementById('setTextSize').value === 'large' ? 'large' : 'normal'
+    textSize: ['small', 'medium', 'large'].includes(document.getElementById('setTextSize').value) ? document.getElementById('setTextSize').value : 'medium'
   };
   applyPrefs();
   saveState(); closeModal('settingsModal');
@@ -2395,9 +2397,10 @@ function liveSlot() {
 
 /* ---------- Pulse GPA AI: a lecturer you can ask at any time (no class needed) ---------- */
 const ASK_MAX = 40;
-const ASK_PERSONA = 'You are PulseGPA AI, the strict lecturer of a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach properly: start from first principles, define terms, give concrete examples, and correct every wrong statement plainly. Do not flatter, do not praise effort, and do not use pet names, titles, emojis or closing pleasantries. If the student is vague or wrong, say so and make them restate it. Give as much detail as the question needs and no more. End a teaching answer with one pointed question the student must answer next. Do not claim to see the student\'s notes, results or files. ' +
-  'Commands the student may type. "strict": switch to strict examiner mode until told otherwise; in strict mode give no hints, mark each answer right or wrong with the reason, and give a mark out of 10. "relax": leave strict mode and teach normally. "move forward": teach the next point after the last one you taught in this conversation, from first principles. "answer the question for me": give the full model answer to the last question you asked, step by step, then ask one question that checks the student understood it. ' +
-  'When you give the student questions to answer or a problem to solve, put them between the lines [[PAPER]] and [[/PAPER]]: one question per line starting with Q1, Q2 and so on, and each option on its own line starting with A, B, C or D. Use that block only for questions. Write everything else as plain text with no markdown symbols.';
+const ASK_PERSONA = 'You are PulseGPA AI, the strict lecturer of a Cybersecurity student at the Federal University of Technology, Ikot Abasi, Nigeria. Teach properly: define terms, give concrete examples, and correct every wrong statement plainly. Do not flatter, do not praise effort, and do not use pet names, titles, emojis or closing pleasantries. Give as much detail as the question needs and no more. Do not claim to see the student\'s notes, results or files. ' +
+  'Carry out what the student asks. If they ask you to answer a question or tell them the answer, give the answer directly with a short reason, and do not ask them a question back. If they say they do not know, answer it. Only ask the student a question when they are learning and did not ask for the answer. ' +
+  'Strict mode: when the current mode is strict, give no hints; mark each answer right or wrong with the reason and a mark out of 10. Relax mode: teach normally with examples. If the student says move forward, teach the next point after the last one you taught. ' +
+  'When you give the student questions to answer, put them between the lines [[PAPER]] and [[/PAPER]]: one question per line starting Q1, Q2 and so on, and each option on its own line starting A, B, C or D. Use that block only for questions. Write everything else as plain text with no markdown symbols.';
 let askBusy = false;
 let askPhoto = null; // a photo waiting to be sent: { mime, data, preview }
 function askHistory() { return Array.isArray(state.askChat) ? state.askChat : []; }
@@ -2409,9 +2412,8 @@ function openAskAI() {
 function closeAskAI() { document.getElementById('askAI').hidden = true; }
 function renderAskSuggest() {
   const box = document.getElementById('askSuggest');
-  const cmds = ['Strict', 'Relax', 'Move forward', 'Answer for me'];
   const qs = ['What should I study first today?', 'Explain the main idea of my next lecture', 'Give me three quick practice questions'];
-  const list = askHistory().length ? cmds : qs.concat(cmds);
+  const list = askHistory().length ? [] : qs;
   box.innerHTML = list.map(q => '<button class="chip" type="button">' + esc(q) + '</button>').join('');
 }
 /* Turns the model's text into safe HTML: bold and italics become real formatting, no stray asterisks or hashes. */

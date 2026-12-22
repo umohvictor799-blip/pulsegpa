@@ -561,7 +561,9 @@ a, button, [role="button"], .nav-btn, .glass, .chip, .quick-tile, .card, label {
 #settingsModal .modal-sheet { width: 100vw; max-width: none; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; margin: 0; }
 
 /* Text size preference */
-html.large-text body { font-size: 1.12em; }
+html[data-text-size="small"] body { font-size: 0.86em; }
+html[data-text-size="medium"] body { font-size: 1em; }
+html[data-text-size="large"] body { font-size: 1.2em; }
 
 /* Floating Ask AI bubble */
 .ask-bubble { position: fixed; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); z-index: 900; border: 0; border-radius: 999px; padding: 12px 18px; background: var(--crimson); color: #fff; font: 600 12.6px/1 system-ui, sans-serif; box-shadow: 0 10px 28px var(--crimson-glow); cursor: pointer; }
@@ -977,3 +979,10 @@ html, body { overscroll-behavior-y: contain; }
 .about-wrap .test-q ul, .about-wrap .test-q ol { padding-left: 20px; margin: 8px 0 0; }
 .about-wrap .test-q li { margin-bottom: 6px; }
 .about-wrap { padding-bottom: 96px; }
+
+/* AI screen: smaller reply text, and the input row sits on one line */
+#askAI .ask-msg { font-size: 0.9em; }
+#askAI .paper { font-size: 0.92em; }
+#askAI .ask-form { display: flex; align-items: center; gap: 8px; padding: 10px 0; }
+#askAI .ask-form textarea { flex: 1 1 auto; min-width: 0; height: 46px; min-height: 46px; max-height: 46px; box-sizing: border-box; margin: 0; padding: 12px 14px; line-height: 20px; resize: none; overflow-y: auto; }
+#askAI .ask-form .ask-cam, #askAI .ask-form .ask-send { flex: 0 0 46px; width: 46px; height: 46px; box-sizing: border-box; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
