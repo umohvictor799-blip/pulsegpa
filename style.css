@@ -988,12 +988,20 @@ html, body { overscroll-behavior-y: contain; }
 #askAI .ask-form .ask-cam, #askAI .ask-form .ask-send { flex: 0 0 46px; width: 46px; height: 46px; box-sizing: border-box; margin: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 
 /* PIN entrance */
-.pin-dots { display: flex; justify-content: center; gap: 16px; margin: 18px 0 22px; }
-.pin-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--border); background: transparent; }
+/* PIN entrance: full screen, title at the top, keypad anchored to the bottom like a phone passcode */
+.auth-gate.pin-mode { background: #0d0d12; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.pin-screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: calc(env(safe-area-inset-top, 0px) + 56px) 24px calc(env(safe-area-inset-bottom, 0px) + 28px); text-align: center; }
+.pin-head { display: flex; flex-direction: column; align-items: center; width: 100%; }
+.pin-head .gate-brand { font-size: 20px; margin: 0 0 28px; }
+.pin-head h2 { margin: 0 0 8px; font-size: 26px; }
+.pin-head .small { margin: 0; max-width: 300px; }
+.pin-dots { display: flex; justify-content: center; gap: 18px; margin: 36px 0 0; }
+.pin-dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #8a8fa3; background: transparent; box-sizing: border-box; }
 .pin-dot.on { background: var(--crimson); border-color: var(--crimson); }
-.pin-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 280px; margin: 0 auto; }
-.pin-key { height: 66px; border-radius: 50%; border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text); font: 600 24px/1 system-ui, sans-serif; cursor: pointer; }
-.pin-key:active { background: rgba(255,255,255,0.16); }
+.pin-pad { margin-top: auto; display: grid; grid-template-columns: repeat(3, 80px); gap: 20px 28px; justify-content: center; width: 100%; max-width: 320px; }
+.pin-key { width: 80px; height: 80px; border-radius: 50%; border: none; padding: 0; background: rgba(255,255,255,0.12); color: #fff; font: 500 32px/1 system-ui, -apple-system, sans-serif; cursor: pointer; display: flex; align-items: center; justify-content: center; -webkit-tap-highlight-color: transparent; }
+.pin-key:active { background: rgba(255,255,255,0.3); }
+.pin-pad > span { width: 80px; height: 80px; }
 .danger-text { color: #ff8a95 !important; }
 
 /* Loading screen: the logo, with its red pulse line moving until the app opens (3.5 seconds) */

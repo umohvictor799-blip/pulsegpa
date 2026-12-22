@@ -355,6 +355,12 @@ function gateRender() {
   const el = document.getElementById('authGate');
   if (!el) return;
   const map = { signin: gateSigninHtml, regedit: gateRegEditHtml, level: gateLevelHtml, carry: gateCarryHtml, carrypick: gateCarryPickHtml, courses: gateCoursesHtml, schedule: gateScheduleHtml };
+  if (gate.step === 'signin') {
+    el.classList.add('pin-mode');
+    el.innerHTML = `<div class="pin-screen" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${gateSigninHtml()}</div>`;
+    return;
+  }
+  el.classList.remove('pin-mode');
   el.innerHTML = `<div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">${(map[gate.step] || gateLevelHtml)()}</div>`;
   const first = el.querySelector('input, button');
   if (first && gate.step !== 'level' && gate.step !== 'regedit') first.focus();
@@ -375,10 +381,12 @@ function gateSigninHtml() {
     const fn = k === '⌫' ? 'pinBack()' : `pinPress('${k}')`;
     return `<button class="pin-key" type="button" onclick="${fn}" aria-label="${k === '⌫' ? 'Delete' : k}">${k}</button>`;
   }).join('');
-  return `<p class="gate-brand">Pulse<span>GPA</span></p>
-    <h2 id="gateTitle">Enter your PIN</h2>
-    <p class="muted small" id="gMsg" role="status">${esc(gate.msg || 'Enter your 4-digit PIN to open PulseGPA.')}</p>
-    <div class="pin-dots" aria-label="${n} of 4 digits entered">${dots}</div>
+  return `<div class="pin-head">
+      <p class="gate-brand">Pulse<span>GPA</span></p>
+      <h2 id="gateTitle">Enter your PIN</h2>
+      <p class="muted small" id="gMsg" role="status">${esc(gate.msg || 'Enter your 4-digit PIN to open PulseGPA.')}</p>
+      <div class="pin-dots" aria-label="${n} of 4 digits entered">${dots}</div>
+    </div>
     <div class="pin-pad">${keys}</div>`;
 }
 function pinPress(d) {
