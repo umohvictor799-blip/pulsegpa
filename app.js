@@ -794,6 +794,7 @@ function getDegreeClass(cgpa, units) {
 }
 
 function isCarryover(code) {
+  if (state.reg && (state.reg.carryovers || []).includes(code)) return true;
   const s = getCourseScore(state.progress[code]);
   return s !== null && scoreToGP(s).gp === 0;
 }
@@ -1025,7 +1026,7 @@ function renderCourses() {
     const p = state.progress[c.code];
     const sc = getCourseScore(p);
     const g = sc !== null ? scoreToGP(sc) : null;
-    const carry = sc !== null && g.gp === 0;
+    const carry = isCarryover(c.code);
     const inProg = p && (p.attDates.length || p.minutes || p.test != null) ? scoreParts(p).total : null;
     return `<div class="glass course-card" onclick="openCourseModal('${c.code}')">
       <div class="course-top">
